@@ -3,8 +3,8 @@
 import { CSSProperties, ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 
-export const dataTableHeadCellClass = 'sticky top-0 z-10 bg-white px-2 py-1.5 text-left text-[10px] font-medium uppercase tracking-wide text-gray-400 shadow-[inset_0_-1px_0_rgb(var(--color-gray-300))]';
-export const dataTableCellClass = 'px-2 py-1.5 align-top';
+export const dataTableHeadCellClass = 'sticky top-0 z-10 bg-white px-2 py-2 text-left text-xs font-medium text-gray-400 shadow-[inset_0_-1px_0_rgb(var(--color-gray-200))]';
+export const dataTableCellClass = 'px-2 py-2 align-top';
 
 interface ScrollState {
   overflowing: boolean;

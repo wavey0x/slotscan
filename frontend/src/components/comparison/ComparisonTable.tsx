@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/DataTable';
 import { Input } from '@/components/ui/Input';
 import { HoverCell } from '@/components/ui/HoverCell';
+import { Notice } from '@/components/ui/Notice';
 import { ViewSwitch } from '@/components/ui/ViewSwitch';
 import type {
   ComparisonEntry,
@@ -181,9 +182,9 @@ function evidence(region: ComparisonRegion | null) {
   if (!region) return <span className="text-gray-400">—</span>;
   const size = BigInt(region.type.byte_size);
   return (
-    <div className="min-w-0" title={`${region.path} · ${region.type.label}`}>
+    <div className="min-w-0 font-mono" title={`${region.path} · ${region.type.label}`}>
       <div className="break-words text-xs text-gray-900">{region.path}</div>
-      <div className="mt-0.5 break-words text-[10px] text-gray-500">
+      <div className="mt-0.5 break-words text-2xs text-gray-500">
         {region.type.label}
         {size > BigInt(32) && !region.location.is_root
           ? ` · ${size.toString()} bytes`
@@ -247,7 +248,6 @@ export function ComparisonTable({
         <div aria-live="polite">
           <ViewSwitch
             label="Rows"
-            showLabel={false}
             value={filter}
             options={[
               { value: 'all', label: `All ${allCount}` },
@@ -268,11 +268,11 @@ export function ComparisonTable({
         )}
       </div>
       {visible.length === 0 ? (
-        <div className="border border-gray-300 p-6 text-center text-xs text-gray-500">
+        <Notice className="text-center">
           {entries.length === 0
             ? 'Both exact layouts declare no persistent storage.'
             : 'No matching rows.'}
-        </div>
+        </Notice>
       ) : (
         <DataTable minWidth="52rem">
             <thead>
@@ -288,7 +288,7 @@ export function ComparisonTable({
                   <th
                     colSpan={3}
                     scope="rowgroup"
-                    className="border-y border-gray-300 bg-gray-50 px-2 py-1.5 text-left text-[10px] font-medium text-gray-500"
+                    className="border-y border-gray-200 bg-gray-50 px-2 py-1.5 text-left text-xs font-medium text-gray-500"
                   >
                     {scope === 'Default storage' ? scope : `ERC-7201 · ${scope}`}
                   </th>
@@ -338,11 +338,10 @@ export function ComparisonTable({
                               display={location.primary}
                               value={location.full}
                               copyLabel="Copy storage location"
-                              copyInDetail
-                              colorClass="font-mono text-xs text-gray-900"
+                              className="text-xs text-gray-900"
                             />
                             {location.secondary && (
-                              <div className="mt-0.5 break-words font-mono text-[9px] text-gray-400">
+                              <div className="mt-0.5 break-words font-mono text-2xs text-gray-400">
                                 {location.secondary}
                               </div>
                             )}
@@ -359,10 +358,10 @@ export function ComparisonTable({
                         className={cn('border-b border-gray-300', tint)}
                       >
                         <td className="px-2 py-2" />
-                        <td className="px-2 py-2 font-mono text-[10px] text-gray-500">
+                        <td className="px-2 py-2 font-mono text-2xs text-gray-500">
                           {regionMetadata(entry.from_region)}
                         </td>
-                        <td className="px-2 py-2 font-mono text-[10px] text-gray-500">
+                        <td className="px-2 py-2 font-mono text-2xs text-gray-500">
                           {regionMetadata(entry.to_region)}
                         </td>
                       </tr>

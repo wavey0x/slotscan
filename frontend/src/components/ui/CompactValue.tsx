@@ -1,10 +1,40 @@
 'use client';
 
+import { ReactNode } from 'react';
 import { HoverCell } from '@/components/ui/HoverCell';
-import { deriveStorageValue } from '@/lib/storage-value';
-import type { StorageValueMode } from '@/lib/storage-value';
-import { cn } from '@/lib/utils';
+import { useAddressLabel } from '@/lib/address-names';
+import { digitGroups, deriveStorageValue } from '@/lib/storage-value';
+import type { StorageValueMode, StorageValuePresentation } from '@/lib/storage-value';
+import { getAddressExplorerUrl } from '@/lib/constants';
+import { cn, isAddress } from '@/lib/utils';
 
+export function DigitGroups({ groups }: { groups: string[] }) {
+  return (
+    <>
+      {groups.map((group, index) => (
+        <span key={index} className="digit-group">{group}</span>
+      ))}
+    </>
+  );
+}
+
+/** Wide cells get every digit; narrow ones the compact form. */
+function integerDisplay({ display, digits, full }: StorageValuePresentation): ReactNode {
+  if (!digits) return display;
+  const grouped = <DigitGroups groups={digits} />;
+  if (display === full) return grouped;
+  return (
+    <>
+      <span className="hidden lg:inline">{grouped}</span>
+      <span className="lg:hidden">{display}</span>
+    </>
+  );
+}
+
+/**
+ * The one renderer for an individual decoded or encoded storage value. It owns
+ * compact display, in-transaction address names, full disclosure, and copying.
+ */
 export function CompactValue({
   decoded,
   encoded = null,
@@ -13,33 +43,56 @@ export function CompactValue({
   chainId,
   copyLabel = 'Copy value',
   className,
-  colorClass = 'font-mono text-xs',
+  fullAddress = false,
+  hoverOnly = false,
 }: {
   decoded: unknown;
   encoded?: string | null;
   mode?: StorageValueMode;
   missing?: string;
-  chainId?: string | number;
+  chainId: string;
   copyLabel?: string;
   className?: string;
-  colorClass?: string;
+  /** Show all 42 characters of an address where the viewport has room. */
+  fullAddress?: boolean;
+  hoverOnly?: boolean;
 }) {
+  const addressLabel = useAddressLabel();
   const presentation = deriveStorageValue({ decoded, encoded, mode, missing });
+  const { full, isInteger, isMissing } = presentation;
+  const address = mode === 'decoded' && isAddress(full) ? full : null;
+  const label = address ? addressLabel(address) : presentation.display;
+  const explorerUrl = address ? getAddressExplorerUrl(chainId, address) : undefined;
 
   return (
-    <span
-      data-testid="compact-value"
-      className={cn('inline-flex min-w-0 max-w-full', className)}
-    >
+    <span data-testid="compact-value" className="block min-w-0 max-w-full">
       <HoverCell
-        display={presentation.display}
-        value={presentation.copyValue}
-        copyActionValue={presentation.semanticValue}
-        tooltip={presentation.full}
-        chainId={mode === 'decoded' && decoded !== null && decoded !== undefined ? chainId : undefined}
+        display={address && fullAddress ? (
+          <>
+            <span className="hidden md:inline">{address}</span>
+            <span className="md:hidden">{label}</span>
+          </>
+        ) : isInteger ? integerDisplay(presentation) : label}
+        displayText={label}
+        value={full}
+        href={hoverOnly ? undefined : explorerUrl}
+        detail={isMissing ? undefined : isInteger && label !== full ? (
+          <span className="block whitespace-normal break-all font-mono">
+            <DigitGroups groups={digitGroups(full)} />
+          </span>
+        ) : address && hoverOnly ? (
+          <a
+            href={explorerUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block whitespace-normal break-all font-mono"
+          >
+            {address}
+          </a>
+        ) : undefined}
         copyLabel={copyLabel}
-        className="min-w-0 max-w-full"
-        colorClass={colorClass}
+        className={cn('text-xs text-gray-900', isMissing && 'text-gray-400', className)}
+        hoverOnly={hoverOnly}
       />
     </span>
   );

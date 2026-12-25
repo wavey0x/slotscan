@@ -45,9 +45,9 @@ export function CopyButton({ value, className, size = 'sm', label = 'Copy' }: Co
       title={copied ? 'Copied!' : label}
     >
       {copied ? (
-        <Check size={iconSize} strokeWidth={1.5} className="text-green" />
+        <Check size={iconSize} strokeWidth={2} className="text-green" />
       ) : (
-        <Copy size={iconSize} strokeWidth={1.25} />
+        <Copy size={iconSize} strokeWidth={1.75} />
       )}
       <span className="sr-only" role="status" aria-live="polite">
         {copied ? 'Copied' : ''}

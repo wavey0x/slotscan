@@ -507,7 +507,7 @@ test('high comparison slots use canonical compact notation with full disclosure'
   }));
   await page.goto(`/1/compare?from=${FROM}&to=${TO}`);
 
-  const compactLocation = page.getByText('— → 0x80…00', { exact: true });
+  const compactLocation = page.getByText('— → 0x8000…0000', { exact: true });
   await expect(compactLocation).toBeVisible();
   await compactLocation.click();
   const detail = page.getByRole('dialog');

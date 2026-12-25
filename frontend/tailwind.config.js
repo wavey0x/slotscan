@@ -3,15 +3,13 @@ module.exports = {
   darkMode: 'class',
   content: ['./src/**/*.{js,ts,jsx,tsx}'],
   theme: {
-    // Override defaults for consistent sizing
     borderRadius: {
       none: '0',
-      DEFAULT: '0',
-      sm: '0',
-      md: '0',
-      lg: '0',
-      xl: '0',
-      full: '0',
+      sm: '4px',
+      DEFAULT: '5px',
+      md: '7px',
+      lg: '9px',
+      full: '9999px',
     },
     extend: {
       colors: {
@@ -33,18 +31,17 @@ module.exports = {
         green: 'rgb(var(--color-green) / <alpha-value>)',
       },
       fontFamily: {
-        mono: ['JetBrains Mono', 'Consolas', 'monospace'],
+        sans: ['var(--font-sans)', 'system-ui', 'sans-serif'],
+        mono: ['var(--font-mono)', 'Consolas', 'monospace'],
       },
       fontSize: {
-        xs: ['11px', { lineHeight: '1.5' }],
+        '2xs': ['11.5px', { lineHeight: '1.5' }],
+        xs: ['12.5px', { lineHeight: '1.5' }],
         sm: ['13px', { lineHeight: '1.5' }],
         base: ['15px', { lineHeight: '1.5' }],
         lg: ['17px', { lineHeight: '1.2' }],
         xl: ['21px', { lineHeight: '1.2' }],
-        '2xl': ['28px', { lineHeight: '1.2' }],
-      },
-      spacing: {
-        '18': '72px',
+        '2xl': ['24px', { lineHeight: '1.3' }],
       },
     },
   },

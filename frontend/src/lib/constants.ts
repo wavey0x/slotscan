@@ -1,14 +1,6 @@
-const CHAIN_NAMES: Record<string, string> = {
-  '1': 'Ethereum',
-};
-
 const CHAIN_EXPLORERS: Record<string, string> = {
   '1': 'https://etherscan.io',
 };
-
-export function getChainName(chainId: string | number): string {
-  return CHAIN_NAMES[String(chainId)] || `Chain ${chainId}`;
-}
 
 function getExplorerUrl(chainId: string | number): string {
   return CHAIN_EXPLORERS[String(chainId)] || 'https://etherscan.io';

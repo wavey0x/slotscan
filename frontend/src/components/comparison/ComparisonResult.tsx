@@ -65,7 +65,7 @@ function Subject({
   if (!subject) {
     return (
       <div>
-        <div className="text-[10px] uppercase tracking-wide text-gray-500">{side}</div>
+        <div className="text-2xs text-gray-500">{side}</div>
         <div className="mt-2 text-xs text-gray-500">Resolution unavailable</div>
       </div>
     );
@@ -74,7 +74,7 @@ function Subject({
   const direct = subject.kind === 'direct';
   return (
     <div className="min-w-0">
-      <div className="text-[10px] uppercase tracking-wide text-gray-500">{side}</div>
+      <div className="text-2xs text-gray-500">{side}</div>
       <div className="mt-1 text-sm text-gray-900">
         {subject.name || (
           direct
@@ -98,7 +98,7 @@ function Subject({
           </dl>
         )}
       </div>
-      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-gray-500">
+      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-2xs text-gray-500">
         {subject.layout_status !== 'ok' && (
           <span>{STATUS[subject.layout_status]}</span>
         )}
@@ -116,7 +116,7 @@ function Subject({
       </div>
       {subject.layout_provenance === 'bytecode_equivalent'
         && subject.layout_source_address && (
-        <div className="mt-1 text-[10px] text-gray-500">
+        <div className="mt-1 text-2xs text-gray-500">
           Layout from verified bytecode-equivalent{' '}
           {addressLink(
             chain,

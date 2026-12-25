@@ -1,21 +1,18 @@
 import type { SlotChangeResponse } from '@/lib/types';
-import { formatStorageLocation } from '@/lib/storage-location';
 
-export interface StorageIdentityMember {
+interface StorageIdentityMember {
   name: string;
   type_label: string;
 }
 
 export interface StorageIdentity {
-  primary: string;
   path: string | null;
-  detail: string;
   type: string | null;
   qualifier: string | null;
   isRaw: boolean;
 }
 
-export function canonicalVariablePath(path: string): string {
+function canonicalVariablePath(path: string): string {
   return path
     .replace(/\[\+\d+\]/g, '')
     .replace(/\s+\([^)]+\)\s*$/, '')
@@ -80,7 +77,6 @@ export function deriveStorageIdentity(
 ): StorageIdentity {
   const rawPath = slot.variable_path || slot.variable_name;
   const path = variablePath(slot, member);
-  const fallback = formatStorageLocation({ slot: slot.slot });
   const qualifiers = [
     pathQualifier(rawPath),
     dataPartQualifier(slot),
@@ -96,9 +92,7 @@ export function deriveStorageIdentity(
     : rawType;
 
   return {
-    primary: path || fallback.slot,
     path,
-    detail: path || slot.slot,
     type,
     qualifier: qualifiers.length > 0 ? qualifiers.join(' · ') : null,
     isRaw: !path,

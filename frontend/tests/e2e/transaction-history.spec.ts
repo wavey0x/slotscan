@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, Page, test } from '@playwright/test';
 import type { GlobalStorageEventReferenceResponse } from '../../src/lib/types';
 
 const SIMPLE_TX = '0x711899730951bad9b5b29d16c0ffd0be3a7aefcd96b9e1d376619f02bdd9c1d3';
@@ -38,7 +38,7 @@ function resolutionContract(overrides: Record<string, unknown>) {
       noop_writes: 0,
     },
     errors: [],
-    slots: [],
+    slots: [] as any[],
     ...overrides,
   };
 }
@@ -81,6 +81,66 @@ function resolutionResponse(contracts: ReturnType<typeof resolutionContract>[]) 
     degraded_reason: null as 'trace_limit' | 'tracer_unavailable' | null,
   };
 }
+
+/** Serve a report whose summary and order follow from its contracts. */
+async function openReport(
+  page: Page,
+  contracts: ReturnType<typeof resolutionContract>[],
+  query = '',
+) {
+  const response = resolutionResponse(contracts);
+  const slots = contracts.flatMap((contract) => contract.slots);
+  response.global_order = contracts.flatMap((contract) => contract.slots.flatMap(
+    (slot) => slot.changes.map((change: { step: number }, index: number) => ({
+      ordinal: 0,
+      step: change.step,
+      storage_address: contract.storage_address,
+      slot: slot.slot,
+      event_index: index,
+    })),
+  ));
+  response.summary.slots_written = slots.length;
+  response.summary.sstore_events = response.global_order.length;
+  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
+    await route.fulfill({ json: response });
+  });
+  await page.goto(`/1/tx/${RESOLUTION_TX}${query}`);
+}
+
+function namedContract(name: string, byte: string, slots: unknown[]) {
+  const address = `0x${byte.repeat(20)}`;
+  return resolutionContract({
+    storage_address: address,
+    code_addresses: [address],
+    name,
+    is_verified: true,
+    layout_available: true,
+    slots,
+  });
+}
+
+function scalar(variable: string, slot: number, step: number, before: unknown, after: unknown) {
+  return configScalarSlot({
+    slot,
+    variable,
+    typeLabel: typeof before === 'boolean' ? 'bool' : 'uint256',
+    beforeValue: before as string,
+    afterValue: after as string,
+    beforeEncoded: `0x${'00'.repeat(31)}01`,
+    afterEncoded: `0x${'00'.repeat(31)}02`,
+    step,
+  });
+}
+
+async function pageOverflow(page: Page) {
+  return page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('body *'))
+    .filter((element) => element.getBoundingClientRect().right > window.innerWidth + 1)
+    .map((element) => `${element.tagName.toLowerCase()}.${element.className}`)
+    .slice(0, 10));
+}
+
+const writeRow = (page: Page, text: string) => page.getByTestId('write-row').filter({ hasText: text });
+const FILTER = 'Contract, variable, address or slot';
 
 test('network failures retry once automatically and then offer a manual retry', async ({ page }) => {
   const response = resolutionResponse([resolutionContract({})]);
@@ -155,8 +215,10 @@ test('trace limits preserve net changes and explain the degraded evidence', asyn
       { exact: true },
     ),
   ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'In order' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'By contract' })).toHaveAttribute('aria-pressed', 'true');
   await expect(
-    page.getByRole('heading', { name: 'Resolution not completed' }),
+    page.getByText('Name and layout lookup did not finish, showing raw slots.'),
   ).toBeVisible();
 });
 
@@ -569,57 +631,52 @@ function nestedPackedNoopSlot() {
   };
 }
 
-test('home search accepts a transaction hash and opens transaction-wide history', async ({ page }) => {
+test('home search accepts a transaction hash and opens its writes in order', async ({ page }) => {
   await page.goto('/');
-  await page.getByPlaceholder('Contract address or transaction hash (0x...)').fill(SIMPLE_TX);
-  await page.getByRole('button', { name: 'Analyze Storage' }).click();
+  await page.getByPlaceholder('0x address or transaction hash').fill(SIMPLE_TX);
+  await page.getByRole('button', { name: 'Inspect' }).click();
 
   await expect(page).toHaveURL(`/1/tx/${SIMPLE_TX}`);
-  await expect(page.getByRole('heading', { name: '0x711899...d9c1d3' })).toBeVisible();
-  await expect(page.getByText('Transaction storage history', { exact: true })).toHaveCount(0);
-  await expect(page.getByTestId('summary-writes').getByText('2', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('summary-slots').getByText('2', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '0x71189973…bdd9c1d3' })).toBeVisible();
+  await expect(page.getByTestId('transaction-summary')).toHaveText('2 writes to 2 slots in 1 contract');
   for (const label of ['Block', 'From', 'To']) {
     await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
   }
-  await expect(page.getByRole('button', { name: 'Grouped' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'In order' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'Decoded' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('link', { name: '0x711899...d9c1d3' })).toBeVisible();
-  const tetherSection = page.getByRole('heading', { name: 'TetherToken' }).locator('xpath=ancestor::section');
-  await expect(tetherSection.getByRole('link', { name: '0xdac1...1ec7' })).toHaveAttribute('href', `/1/${TETHER_ADDRESS}`);
-  await expect(tetherSection.getByRole('link', { name: 'View contract on Etherscan' })).toHaveAttribute('href', `https://etherscan.io/address/${TETHER_ADDRESS}`);
-  await expect(tetherSection.getByRole('link', { name: 'View contract on Etherscan' })).toHaveAttribute('target', '_blank');
-  await expect(page.getByRole('checkbox')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Net effects' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Restored' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Etherscan' })).toHaveAttribute(
+    'href',
+    `https://etherscan.io/tx/${SIMPLE_TX}`,
+  );
+  await expect(page.getByTestId('write-row')).toHaveCount(2);
+  const contract = page.getByTestId('write-group').getByTestId('contract-name')
+    .filter({ hasText: 'TetherToken', visible: true });
+  await expect(contract).toHaveAttribute('href', `/1/${TETHER_ADDRESS}`);
+  await contract.hover();
+  await expect(page.getByRole('dialog').getByRole('link', { name: TETHER_ADDRESS })).toHaveAttribute(
+    'href',
+    `https://etherscan.io/address/${TETHER_ADDRESS}`,
+  );
 });
 
-test('view switch shimmers the retained layout during deferred rendering', async ({ page }) => {
-  const slot = structuredValueSlot();
-  const contract = resolutionContract({
-    storage_address: slot.changes[0].storage_address,
-    code_addresses: [slot.changes[0].code_address],
-    name: 'DeferredViewContract',
-    is_verified: true,
-    layout_available: true,
-    slots: [slot],
-  });
-  const response = resolutionResponse([contract]);
-  response.global_order = [{
-    ordinal: 0,
-    step: slot.changes[0].step,
-    storage_address: contract.storage_address,
-    slot: slot.slot,
-    event_index: 0,
-  }];
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: response });
-  });
+test('home offers examples that open in one click', async ({ page }) => {
+  await page.route('**/api/slotscan/**', (route) => route.abort());
+  await page.goto('/');
 
-  await page.goto(`/1/tx/${RESOLUTION_TX}`);
+  const examples = page.getByTestId('examples');
+  await expect(examples.getByRole('link')).toHaveCount(4);
+  await expect(examples.locator('a[href^="/1/tx/0x"]')).toHaveCount(2);
+  await expect(examples.getByRole('link', { name: /USDT/ })).toHaveAttribute('href', `/1/${TETHER_ADDRESS}`);
+
+  await examples.getByRole('link', { name: /vesting escrows/ }).click();
+  await expect(page).toHaveURL(`/1/tx/${NESTED_STRUCT_MAPPING_TX}`);
+});
+
+test('view switch shimmers the retained rows during deferred rendering', async ({ page }) => {
+  await openReport(page, [namedContract('DeferredViewContract', '66', [structuredValueSlot()])]);
   const results = page.getByTestId('transaction-results');
   await expect(results).toHaveAttribute('aria-busy', 'false');
-  await expect(results.getByTestId('contract-toggle')).toBeVisible();
+  await expect(results.getByTestId('write-row')).toBeVisible();
 
   await results.evaluate((element) => {
     const documentElement = document.documentElement;
@@ -630,7 +687,7 @@ test('view switch shimmers the retained layout during deferred rendering', async
           ?.textContent?.trim() ?? ''
       );
       documentElement.dataset.pendingViewRetained = String(
-        Boolean(element.querySelector('[data-testid="contract-toggle"]')),
+        Boolean(element.querySelector('[data-testid="write-row"]')),
       );
       documentElement.dataset.pendingViewGlimmer = String(
         Boolean(element.parentElement?.querySelector('[data-testid="view-loading-glimmer"]')),
@@ -651,128 +708,168 @@ test('view switch shimmers the retained layout during deferred rendering', async
     });
   });
 
-  await page.getByRole('button', { name: 'Timeline' }).click();
+  await page.getByRole('button', { name: 'By contract' }).click();
 
-  await expect(page.getByTestId('timeline-event')).toHaveCount(1);
+  await expect(page.getByRole('columnheader', { name: 'Writes' })).toBeVisible();
   await expect(results).toHaveAttribute('aria-busy', 'false');
+  await expect(page).toHaveURL(/view=contract/);
   await expect(page.getByTestId('view-loading-status')).toHaveCount(0);
   await expect(page.getByTestId('view-loading-glimmer')).toHaveCount(0);
-  await expect.poll(() => page.evaluate(
-    () => document.documentElement.dataset.pendingViewStatus,
-  )).toBe('Loading timeline view');
-  await expect.poll(() => page.evaluate(
-    () => document.documentElement.dataset.pendingViewRetained,
-  )).toBe('true');
-  await expect.poll(() => page.evaluate(
-    () => document.documentElement.dataset.pendingViewGlimmer,
-  )).toBe('true');
-  await expect.poll(() => page.evaluate(
-    () => document.documentElement.dataset.pendingViewHeldForFrame,
-  )).toBe('true');
+  const pending = (key: string) => page.evaluate((name) => document.documentElement.dataset[name], key);
+  await expect.poll(() => pending('pendingViewStatus')).toBe('Loading by contract view');
+  await expect.poll(() => pending('pendingViewRetained')).toBe('true');
+  await expect.poll(() => pending('pendingViewGlimmer')).toBe('true');
+  await expect.poll(() => pending('pendingViewHeldForFrame')).toBe('true');
+});
+
+test('writes follow execution order, and one contract in a row forms a run', async ({ page }) => {
+  const repeated = scalar('total', 1, 10, '1', '2');
+  repeated.changes = [
+    repeated.changes[0],
+    { ...repeated.changes[0], step: 40 },
+  ];
+  await openReport(page, [
+    namedContract('Vault', '66', [repeated, scalar('fee', 2, 20, '5', '6')]),
+    namedContract('Token', '77', [scalar('supply', 1, 30, '7', '8')]),
+  ]);
+
+  await expect(page.getByTestId('transaction-summary')).toHaveText('4 writes to 3 slots in 2 contracts');
+  const rows = page.getByTestId('write-row');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.getByTestId('write-variable')).toHaveText(['total', 'fee', 'supply', 'total']);
+  await expect(rows.getByRole('button')).toHaveText(['1', '2', '3', '4']);
+  await expect(rows.getByTestId('write-count')).toHaveText(['1 of 2', '', '', '2 of 2']);
+  await expect(page.getByTestId('write-group')).toHaveCount(3);
+
+  await page.getByRole('button', { name: 'By contract' }).click();
+  await expect(page.getByTestId('write-group')).toHaveCount(2);
+  await expect(rows.getByTestId('write-variable')).toHaveText(['total', 'fee', 'supply']);
+  await expect(rows.getByRole('button')).toHaveText(['1', '2', '3']);
+  await expect(rows.getByTestId('write-count')).toHaveText(['×2', '', '']);
+});
+
+test('addresses of contracts in the transaction read as their names', async ({ page }) => {
+  const mapping = (slot: number, step: number, address: string) => ({
+    ...scalar('balance_of', slot, step, '0', '5'),
+    variable_path: `balance_of[${address}]`,
+    is_mapping: true,
+  });
+  const owner = configScalarSlot({
+    slot: 9,
+    variable: 'owner',
+    typeLabel: 'address',
+    beforeValue: `0x${'00'.repeat(20)}`,
+    afterValue: `0x${'66'.repeat(20)}`,
+    beforeEncoded: `0x${'00'.repeat(32)}`,
+    afterEncoded: `0x${'00'.repeat(12)}${'66'.repeat(20)}`,
+    step: 4,
+  });
+  await openReport(page, [
+    namedContract('Vault', '66', [
+      mapping(1, 1, `0x${'77'.repeat(20)}`),
+      mapping(2, 2, `0x${'88'.repeat(20)}`),
+      mapping(3, 3, `0x${'99'.repeat(20)}`),
+    ]),
+    namedContract('Escrow', '77', [owner]),
+    namedContract('Escrow', '88', [{ ...scalar('ready', 1, 5, false, true) }]),
+  ]);
+
+  const rows = page.getByTestId('write-row');
+  await expect(rows.nth(0).getByTestId('write-variable')).toHaveText('balance_of[Escrow·7777]');
+  await expect(rows.nth(1).getByTestId('write-variable')).toHaveText('balance_of[Escrow·8888]');
+  await expect(rows.nth(2).getByTestId('write-variable')).toHaveText('balance_of[0x9999…9999]');
+  await expect(rows.nth(3).getByTestId('value-before')).toHaveText('0x0');
+  await expect(rows.nth(3).getByTestId('value-after')).toHaveText('Vault');
+  // A run of one line has no room for its address, so shared names stay apart.
+  await expect(rows.nth(4).getByTestId('contract-name')).toHaveText('Escrow·8888');
+});
+
+test('a contract link opens that contract in the grouped view', async ({ page }) => {
+  const contracts = ['66', '77', '88'].map((byte, index) => namedContract(
+    `Contract${byte}`,
+    byte,
+    Array.from({ length: 30 }, (_, slot) => scalar(`value${slot}`, slot, index * 100 + slot, '1', '2')),
+  ));
+  await openReport(page, contracts, `?focus=0x${'88'.repeat(20)}`);
+
+  await expect(page.getByRole('button', { name: 'By contract' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator(`#owner-${'88'.repeat(20)}`)).toBeInViewport();
 });
 
 test('unnamed contracts distinguish layout, source, and raw-slot states', async ({ page }) => {
-  const contracts = [
-    resolutionContract({
-      storage_address: '0x1111111111111111111111111111111111111111',
-      code_addresses: ['0x1111111111111111111111111111111111111111'],
-      layout_available: true,
-      resolution_status: 'resolved',
-    }),
-    resolutionContract({
-      storage_address: '0x2222222222222222222222222222222222222222',
-      code_addresses: ['0x2222222222222222222222222222222222222222'],
-      resolution_status: 'no_verified_source',
-    }),
-    resolutionContract({
-      storage_address: '0x3333333333333333333333333333333333333333',
-      code_addresses: ['0x3333333333333333333333333333333333333333'],
-      is_verified: true,
-      resolution_status: 'resolved',
-    }),
-    resolutionContract({
-      storage_address: '0x4444444444444444444444444444444444444444',
-      code_addresses: ['0x4444444444444444444444444444444444444444'],
-      name: 'NamedWithoutLayout',
-      is_verified: true,
-      resolution_status: 'resolved',
-    }),
-  ];
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: resolutionResponse(contracts) });
+  const slot = { ...scalar('value', 3, 1, '1', '2'), variable_name: null, variable_path: null };
+  const contract = (byte: string, overrides: Record<string, unknown>) => resolutionContract({
+    storage_address: `0x${byte.repeat(20)}`,
+    code_addresses: [`0x${byte.repeat(20)}`],
+    slots: [slot],
+    ...overrides,
   });
+  await openReport(page, [
+    contract('11', { layout_available: true }),
+    contract('22', { resolution_status: 'no_verified_source' }),
+    contract('33', { is_verified: true }),
+    contract('44', { is_verified: true, name: 'NamedWithoutLayout' }),
+  ]);
 
-  await page.goto(`/1/tx/${RESOLUTION_TX}`);
-
-  const unnamed = page.getByRole('heading', { name: 'Unnamed contract' }).locator('xpath=ancestor::section');
-  await expect(unnamed.getByText('layout available', { exact: true })).toBeVisible();
-  const noSource = page.getByRole('heading', { name: 'No verified source' }).locator('xpath=ancestor::section');
-  await expect(noSource.getByText('raw slots', { exact: true })).toBeVisible();
-  const noLayout = page.getByRole('heading', { name: 'Verified source, no layout' }).locator('xpath=ancestor::section');
-  await expect(noLayout.getByText('layout unavailable · raw slots', { exact: true })).toBeVisible();
-  const named = page.getByRole('heading', { name: 'NamedWithoutLayout' }).locator('xpath=ancestor::section');
-  await expect(named.getByText('layout unavailable · raw slots', { exact: true })).toBeVisible();
-  await expect(page.getByText('Unresolved contract', { exact: true })).toHaveCount(0);
+  const group = (name: string) => page.getByTestId('write-group').filter({
+    has: page.getByTestId('contract-name').filter({ hasText: name }),
+  });
+  await expect(group('0x1111…1111').getByTestId('contract-note')).toHaveText('Contract name unavailable.');
+  await expect(group('0x2222…2222').getByTestId('contract-note')).toHaveText('No verified source, showing raw slots.');
+  await expect(group('0x3333…3333').getByTestId('contract-note')).toHaveText('Layout unavailable, showing raw slots.');
+  await expect(group('NamedWithoutLayout').getByTestId('contract-note')).toHaveText('Layout unavailable, showing raw slots.');
+  await expect(group('0x2222…2222').getByTestId('write-variable')).toHaveText('slot 3');
 });
 
 test('transaction histories disclose proven equivalent layout sources', async ({ page }) => {
-  const layoutSource = '0x5555555555555555555555555555555555555555';
-  const contract = resolutionContract({
+  await openReport(page, [resolutionContract({
     layout_available: true,
     layout_provenance: 'bytecode_equivalent',
-    layout_source_address: layoutSource,
-  });
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: resolutionResponse([contract]) });
-  });
+    layout_source_address: '0x5555555555555555555555555555555555555555',
+    slots: [scalar('value', 1, 1, '1', '2')],
+  })]);
 
-  await page.goto(`/1/tx/${RESOLUTION_TX}`);
-  await page.getByTestId('contract-toggle').click();
-
-  await expect(
-    page.getByText(/Layout from verified bytecode-equivalent/),
-  ).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: 'Copy layout source address' }),
-  ).toBeVisible();
+  await expect(page.getByText(/Layout from verified bytecode-equivalent/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy layout source address' })).toBeVisible();
 });
 
-test('one changed packed member collapses to its own path and keeps full history', async ({ page }) => {
+test('one changed packed member takes one line and keeps its history in the detail', async ({ page }) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   const slot = structuredValueSlot();
   slot.changes = [
     slot.changes[0],
     { ...slot.changes[0], step: slot.changes[0].step + 1 },
   ];
-  const contract = resolutionContract({
-    storage_address: '0x6666666666666666666666666666666666666666',
-    code_addresses: ['0x6666666666666666666666666666666666666666'],
-    name: 'VestManager',
-    is_verified: true,
-    layout_available: true,
-    resolution: { resolved: 1, total: 1 },
-    slots: [slot],
-  });
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: resolutionResponse([contract]) });
-  });
+  await openReport(page, [namedContract('VestManager', '66', [slot])], '?view=contract');
 
-  await page.goto(`/1/tx/${RESOLUTION_TX}`);
-  await page.getByTestId('contract-toggle').click();
-
-  const variable = page.getByTestId('slot-variable');
-  await expect(variable.getByTestId('keyed-variable-primary')).toHaveText('claimed');
-  await expect(variable).toContainText('uint64');
-  const value = page.getByTestId('slot-value');
-  await expect(value.getByTestId('value-after')).toContainText('2e18');
-  await value.getByRole('button', { name: 'Copy new value' }).click();
+  const row = page.getByTestId('write-row');
+  await expect(row).toHaveCount(1);
+  await expect(page.getByTestId('write-row-field')).toHaveCount(0);
+  await expect(row.getByTestId('write-variable')).toHaveText('userVests[0x1234…00e8].claimed');
+  await expect(row.getByTestId('value-before')).toHaveText('0');
+  await expect(row.getByTestId('value-after')).toHaveText('2000000000000000000', { useInnerText: true });
+  await row.getByTestId('value-after').getByTestId('compact-value').hover();
+  await page.getByRole('dialog').getByRole('button', { name: 'Copy new value' }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('2000000000000000000');
 
-  await page.getByRole('button', { name: 'Expand write history' }).click();
-  await expect(page.getByTestId('interim-variable').filter({ hasText: 'uint64 claimed' })).toHaveCount(2);
-  for (const valueCell of await page.getByTestId('interim-value').all()) {
-    await expect(valueCell).not.toContainText('claimed');
-  }
+  await row.getByRole('button', { name: 'Show details for write 1' }).click();
+  const detail = page.getByTestId('slot-detail');
+  await expect(detail.getByTestId('full-storage-path')).toContainText(
+    'userVests[0x12340000000000000000000000000000000000e8',
+  );
+  await expect(detail).toContainText('uint64');
+  const writes = detail.getByTestId('slot-write');
+  await expect(writes).toHaveCount(2);
+  await expect(writes.first()).toContainText('claimed');
+  await expect(writes.first().getByTestId('value-difference')).toHaveText('+2000000000000000000');
+  await expect(writes.first()).toContainText('step 1044');
+  await expect(detail.getByTestId('byte-word')).toHaveCount(2);
+  await expect(detail).toContainText('32 of 32 bytes changed');
+  await detail.getByRole('button', { name: 'Copy new word' }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(`0x${'01'.repeat(32)}`);
+
+  await row.getByRole('button', { name: 'Hide details for write 1' }).click();
+  await expect(detail).toHaveCount(0);
 });
 
 test('packed words name each occupant without inventing a parent', async ({ page }) => {
@@ -821,154 +918,66 @@ test('packed words name each occupant without inventing a parent', async ({ page
     field('[0]', 'uint32', 0, 1, 2),
     field('[1]', 'uint32', 4, 3, 4),
   ]);
-  const contract = resolutionContract({
-    name: 'PackedWords',
-    is_verified: true,
-    layout_available: true,
-    slots: [shared, array],
-  });
-  const response = resolutionResponse([contract]);
-  response.global_order = [shared, array].map((slot, ordinal) => ({
-    ordinal,
-    step: slot.changes[0].step,
-    storage_address: contract.storage_address,
-    slot: slot.slot,
-    event_index: 0,
-  }));
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: response });
-  });
+  await openReport(page, [namedContract('PackedWords', '66', [shared, array])], '?view=contract');
 
-  await page.goto(`/1/tx/${RESOLUTION_TX}`);
-  await page.getByTestId('contract-toggle').click();
-  const report = page.getByTestId('transaction-results');
-  await expect(report.getByText('owner', { exact: true })).toBeVisible();
-  await expect(report).not.toContainText('paused.owner');
-  await expect(report.getByText('reverted write', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Expand write history' }).click();
-  await expect(page.getByTestId('interim-variable').filter({ hasText: 'owner' })).toHaveCount(2);
-  await expect(report.getByText('rates', { exact: true })).toBeVisible();
-  await expect(report.getByText('[1]', { exact: true })).toBeVisible();
+  const variables = page.getByTestId('write-variable');
+  await expect(variables).toHaveText(['paused', 'owner', 'rates[0]', 'rates[1]']);
+  await expect(page.getByTestId('write-row').first()).toContainText('1 reverted');
+  await expect(page.getByTestId('write-row-field').first().getByTestId('value-before')).toHaveText('unknown');
 
   await page.getByRole('button', { name: 'Hex' }).click();
-  await expect(report.getByText('paused, owner', { exact: true })).toBeVisible();
+  await expect(variables).toHaveText([/^paused, owner/, /^rates/]);
 
   await page.getByRole('button', { name: 'Decoded' }).click();
-  await page.getByRole('button', { name: 'Timeline' }).click();
-  const events = page.getByTestId('timeline-event');
-  await expect(events).toHaveCount(2);
-  await expect(events.nth(0).getByTestId('timeline-variable')).toContainText('paused, owner');
-  await expect(events.nth(1).getByTestId('structured-variable-field').nth(1)).toContainText('uint32 [1]');
+  await page.getByRole('button', { name: 'In order' }).click();
+  await expect(page.getByTestId('write-row')).toHaveCount(3);
+  await expect(page.getByTestId('write-row').getByText('reverted', { exact: true })).toHaveCount(1);
 });
 
-test('packed change detection uses full values rather than compact display text', async ({ page }) => {
-  const slot = packedStructSlot();
-  slot.changes = [
-    slot.changes[0],
-    { ...slot.changes[0], step: slot.changes[0].step + 1 },
-  ];
-  const contract = resolutionContract({
-    storage_address: '0x6666666666666666666666666666666666666666',
-    code_addresses: ['0x6666666666666666666666666666666666666666'],
-    name: 'PackedValues',
-    is_verified: true,
-    layout_available: true,
-    slots: [slot],
-  });
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: resolutionResponse([contract]) });
-  });
+test('values that shorten to the same text still show that they moved', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openReport(page, [namedContract('PackedValues', '66', [packedStructSlot()])]);
 
-  await page.goto(`/1/tx/${RESOLUTION_TX}`);
-  await page.getByTestId('contract-toggle').click();
+  const rounded = writeRow(page, 'packedData.rounded');
+  await expect(rounded.getByTestId('value-before')).toHaveText('1.2345e15', { useInnerText: true });
+  await expect(rounded.getByTestId('value-after')).toContainText('1.2345e15');
+  await expect(rounded.getByTestId('hidden-difference')).toHaveText('+99999999999');
+  await expect(rounded.getByTestId('value-arrow')).toBeVisible();
+  await expect(page.getByTestId('write-row-field')).toContainText('packedData.anchor');
 
-  const roundedRow = page.getByText('rounded', { exact: true }).locator('xpath=ancestor::tr');
-  await expect(roundedRow.getByTestId('value-before')).toContainText('1.2345e15');
-  await expect(roundedRow.getByTestId('value-after')).toContainText('1.2345e15');
-  await expect(roundedRow.getByTestId('value-arrow')).toBeVisible();
-  await expect(page.getByText('anchor', { exact: true })).toBeVisible();
-
-  await page.getByRole('button', { name: 'Expand write history' }).click();
-  await expect(page.getByTestId('interim-variable').filter({ hasText: 'rounded' })).toHaveCount(2);
-  await expect(page.getByTestId('interim-variable').filter({ hasText: 'anchor' })).toHaveCount(2);
-  for (const valueCell of await page.getByTestId('interim-value').all()) {
-    await expect(valueCell).not.toContainText('rounded');
-    await expect(valueCell).not.toContainText('anchor');
-  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(rounded.getByTestId('value-before')).toHaveText('1234500000000000', { useInnerText: true });
+  await expect(rounded.getByTestId('value-after')).toHaveText('1234599999999999', { useInnerText: true });
+  await expect(rounded.getByTestId('hidden-difference')).toBeHidden();
 });
 
-test('collapsed no-op packed slots retain their packed marker in hex mode', async ({ page }) => {
-  const base = configScalarSlot({
-    slot: 0,
-    variable: 'doHealthCheck',
-    typeLabel: 'bool',
-    beforeValue: false,
-    afterValue: false,
-    beforeEncoded: `0x${'00'.repeat(32)}`,
-    afterEncoded: `0x${'00'.repeat(32)}`,
-    step: 4458,
-  });
-  const zeroAddress = `0x${'00'.repeat(20)}`;
-  const slot = {
-    ...base,
-    variable_path: null,
-    type_label: null,
-    packed_fields: [
-      {
-        name: 'doHealthCheck',
-        type_label: 'bool',
-        offset: 0,
-        size: 1,
-        before: { value_decoded: false },
-        after: { value_decoded: false },
-      },
-      {
-        name: 'emergencyAdmin',
-        type_label: 'address',
-        offset: 1,
-        size: 20,
-        before: { value_decoded: zeroAddress },
-        after: { value_decoded: zeroAddress },
-      },
-    ],
-  };
-  const contract = resolutionContract({
-    storage_address: '0x6666666666666666666666666666666666666666',
-    code_addresses: ['0x6666666666666666666666666666666666666666'],
-    name: 'TokenizedStrategy',
-    is_verified: true,
-    layout_available: true,
-    counts: {
-      slots_written: 1,
-      sstore_events: 1,
-      net_changed_slots: 0,
-      restored_slots: 0,
-      reverted_only_slots: 0,
-      noop_only_slots: 1,
-      reverted_writes: 0,
-      noop_writes: 1,
-    },
-    slots: [slot],
-  });
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: resolutionResponse([contract]) });
-  });
+test('a named value that held still does not pass for a change', async ({ page }) => {
+  const slot = scalar('underlying', 1, 1, '7', '7');
+  await openReport(page, [namedContract('EToken', '66', [slot])]);
 
-  await page.goto(`/1/tx/${RESOLUTION_TX}?view=grouped&values=hex`);
-  const contractSection = page.getByRole('heading', { name: 'TokenizedStrategy' }).locator('xpath=ancestor::section');
-  await contractSection.getByTestId('contract-toggle').click();
-
-  const collapsedRow = contractSection.getByText('doHealthCheck, emergencyAdmin', { exact: true }).locator('xpath=ancestor::tr');
-  await expect(collapsedRow.getByTestId('storage-variable-meta')).toContainText('packed');
-
-  await page.getByRole('button', { name: 'Decoded' }).click();
-  await expect(contractSection.getByTestId('storage-variable-meta')).toHaveCount(0);
-  await expect(contractSection.getByText('doHealthCheck', { exact: true })).toBeVisible();
-  await expect(contractSection.getByText('emergencyAdmin', { exact: true })).toBeVisible();
+  const row = page.getByTestId('write-row');
+  await expect(row.getByTestId('value-before')).toHaveText('7');
+  await expect(row.getByTestId('value-unchanged')).toHaveText('other bytes changed');
+  await expect(row.getByTestId('value-arrow')).toHaveCount(0);
 });
 
-test('grouped and timeline share canonical long-string identity and qualifiers', async ({ page }) => {
-  const storageAddress = '0xb7637c0972aa6e5ae847032949be41da1bd39964';
+test('a packed word rewritten as it was takes one quiet line', async ({ page }) => {
+  await openReport(page, [namedContract('TokenizedStrategy', '66', [nestedPackedNoopSlot()])]);
+
+  const row = page.getByTestId('write-row');
+  await expect(row.getByTestId('write-variable')).toContainText('poolInfo[570]');
+  await expect(row.getByTestId('write-variable')).toContainText('packed');
+  await expect(row.getByTestId('write-variable')).not.toContainText('[+4]');
+  await expect(row.getByTestId('value-before')).toHaveText('2 fields');
+  await expect(row.getByTestId('value-unchanged')).toHaveText('no change');
+  await expect(page.getByTestId('write-row-field')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Hex' }).click();
+  await expect(row.getByTestId('value-before')).toContainText('0x');
+  await expect(row.getByTestId('value-unchanged')).toHaveText('no change');
+});
+
+test('both views share the identity and part number of a long string', async ({ page }) => {
   const slot = {
     ...configScalarSlot({
       slot: 6,
@@ -989,794 +998,164 @@ test('grouped and timeline share canonical long-string identity and qualifiers',
     data_part_index: 1,
     data_part_count: 2,
   };
-  const contract = resolutionContract({
-    storage_address: storageAddress,
-    code_addresses: [storageAddress],
-    name: 'DepositToken',
-    is_verified: true,
-    layout_available: true,
-    slots: [slot],
-  });
-  const response = resolutionResponse([contract]);
-  response.global_order = [{
-    ordinal: 0,
-    step: slot.changes[0].step,
-    storage_address: storageAddress,
-    slot: slot.slot,
-    event_index: 0,
-  }];
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: response });
-  });
+  await openReport(page, [namedContract('DepositToken', '66', [slot])]);
 
-  await page.goto(`/1/tx/${RESOLUTION_TX}?view=grouped`);
-
-  const contractSection = page.getByRole('heading', { name: 'DepositToken' }).locator('xpath=ancestor::section');
-  await contractSection.getByTestId('contract-toggle').click();
-  const groupedVariable = contractSection.getByTestId('slot-variable');
-  await expect(groupedVariable.getByText('_name', { exact: true })).toBeVisible();
-  await expect(groupedVariable.getByTestId('storage-variable-meta')).toHaveText(
-    'string · 2/2',
-  );
-
-  await page.getByRole('button', { name: 'Timeline' }).click();
-
-  const variableCell = page.getByTestId('timeline-variable');
-  await expect(variableCell.getByText('_name', { exact: true })).toBeVisible();
-  await expect(variableCell.getByTestId('timeline-variable-meta')).toHaveText(
-    'string · 2/2',
-  );
-  await expect(variableCell).not.toContainText('0xc2575a0');
-  await variableCell.getByText('_name', { exact: true }).click();
+  const variable = page.getByTestId('write-variable');
+  await expect(variable).toContainText('_name');
+  await expect(variable).toContainText('2/2');
+  await expect(page.getByTestId('value-before')).toHaveText('""');
+  await variable.getByTestId('storage-path').hover();
   const detail = page.getByRole('dialog', { name: 'Variable details: _name' });
   await expect(detail).toContainText('string · 2/2');
+  await page.mouse.move(0, 0);
+
+  await page.getByRole('button', { name: 'By contract' }).click();
+  await expect(variable).toContainText('2/2');
 });
 
-test('timeline keeps packed paths compact and exposes contract identity across viewports', async ({ page }) => {
+test('rows fold into two lines on a phone without sideways scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  const singleMemberSlot = packedMappingStructSlot({ index: 20 });
-  const multiMemberSlot = packedMappingStructSlot({ index: 21, changeBoth: true });
-  const nestedNoopSlot = nestedPackedNoopSlot();
-  const contract = resolutionContract({
-    storage_address: '0x6666666666666666666666666666666666666666',
-    code_addresses: ['0x6666666666666666666666666666666666666666'],
-    name: 'Voter',
-    is_verified: true,
-    layout_available: true,
-    counts: {
-      slots_written: 3,
-      sstore_events: 3,
-      net_changed_slots: 2,
-      restored_slots: 0,
-      reverted_only_slots: 0,
-      noop_only_slots: 1,
-      reverted_writes: 0,
-      noop_writes: 1,
-    },
-    slots: [singleMemberSlot, multiMemberSlot, nestedNoopSlot],
-  });
-  const response = resolutionResponse([
-    contract,
-    resolutionContract({
-      storage_address: '0x7777777777777777777777777777777777777777',
-      code_addresses: ['0x7777777777777777777777777777777777777777'],
-      name: 'OtherContract',
-    }),
+  await openReport(page, [
+    namedContract('Voter', '66', [
+      packedMappingStructSlot({ index: 20 }),
+      packedDynamicArrayStructSlot({ index: 21, changeBoth: true }),
+      nestedPackedNoopSlot(),
+      configStructSlot({
+        slot: 7,
+        member: 'rateCalculator',
+        typeLabel: 'address',
+        beforeValue: '0x1972B5D65A690De0BC36278AC93D47fd98Bc14f7',
+        afterValue: '0xD3d5C6fc52f3bc29C3aB017d57D9A94A036Ca90f',
+        beforeEncoded: `0x${'00'.repeat(32)}`,
+        afterEncoded: `0x${'11'.repeat(32)}`,
+        step: 1425,
+      }),
+    ]),
   ]);
-  response.global_order = [singleMemberSlot, multiMemberSlot, nestedNoopSlot].map((slot, ordinal) => ({
-    ordinal,
-    step: slot.changes[0].step,
-    storage_address: contract.storage_address,
-    slot: slot.slot,
-    event_index: 0,
-  }));
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: response });
-  });
 
-  await page.goto(`/1/tx/${RESOLUTION_TX}?view=timeline`);
+  const processed = writeRow(page, 'proposalData[20].processed');
+  await expect(processed.getByTestId('value-before')).toHaveText('false');
+  await expect(processed.getByTestId('value-after')).toHaveText('true');
+  const variableBox = (await processed.getByTestId('write-variable').boundingBox())!;
+  const beforeBox = (await processed.getByTestId('value-before').boundingBox())!;
+  const afterBox = (await processed.getByTestId('value-after').boundingBox())!;
+  expect(beforeBox.y).toBeGreaterThan(variableBox.y);
+  expect(Math.abs(beforeBox.y - afterBox.y)).toBeLessThan(2);
+  expect(afterBox.x).toBeGreaterThan(beforeBox.x);
 
-  const singleRow = page.getByTestId('timeline-event').filter({
-    has: page.getByTestId('keyed-variable-context').filter({ hasText: 'proposalData[20]' }),
-  });
-  const canonicalPath = singleRow.getByTestId('keyed-variable-primary');
-  await expect(canonicalPath).toHaveText('processed');
-  const canonicalContext = singleRow.getByTestId('keyed-variable-context');
-  await expect(canonicalContext).toContainText('proposalData[20]');
-  await expect(canonicalContext).toContainText('bool');
-  expect(await canonicalContext.getByTestId('keyed-variable-base').evaluate(
-    (element) => element.clientWidth,
-  )).toBeGreaterThanOrEqual(24);
-  await expect(singleRow.getByTestId('timeline-value')).not.toContainText('processed');
-  await expect(singleRow.getByTestId('timeline-value')).toContainText('false');
-  await expect(singleRow.getByTestId('timeline-value')).toContainText('true');
-  await expect(singleRow.getByTestId('timeline-contract')).toContainText('Voter');
-  await expect(singleRow.getByTestId('timeline-variable')).not.toContainText('Voter');
-  const slotReference = singleRow.getByTestId('slot-reference');
-  const slotDisplay = slotReference.getByText('0xb1…b1', { exact: true });
-  await expect(slotDisplay).toBeVisible();
-  expect(await slotDisplay.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  const slotMetrics = await slotReference.evaluate((element) => ({
-    clientWidth: element.clientWidth,
-    scrollWidth: element.scrollWidth,
-  }));
-  expect(slotMetrics.scrollWidth).toBeLessThanOrEqual(slotMetrics.clientWidth);
+  await expect(writeRow(page, 'proposalData[21].processed')).toHaveCount(1);
+  await expect(page.getByTestId('write-row-field')).toContainText('proposalData[21].quorum');
+  const rate = writeRow(page, '_defaultConfigData.rateCalculator');
+  await expect(rate.getByTestId('value-before')).toHaveText('0x1972…14f7');
+  await expect(rate.getByTestId('value-after')).toHaveText('0xD3d5…a90f');
 
-  await canonicalPath.click();
-  const pathDetail = page.getByRole('dialog');
-  await expect(pathDetail).toContainText('proposalData[20].processed');
-  await expect(pathDetail.getByRole('button', { name: /Copy mapping key/ })).toHaveCount(0);
-  await page.keyboard.press('Escape');
-
-  const multiRow = page.getByTestId('timeline-event').filter({ hasText: 'proposalData[21]' });
-  await expect(multiRow.getByTestId('timeline-variable')).toContainText('bool processed');
-  await expect(multiRow.getByTestId('timeline-variable')).toContainText('uint16 quorum');
-  await expect(multiRow.getByTestId('timeline-value')).not.toContainText('processed');
-  await expect(multiRow.getByTestId('timeline-value')).not.toContainText('quorum');
-  const multiFieldBox = await multiRow.getByTestId('structured-variable-field').first().boundingBox();
-  const multiValueBox = await multiRow.getByTestId('structured-field-change').first().boundingBox();
-  expect(multiFieldBox).not.toBeNull();
-  expect(multiValueBox).not.toBeNull();
-  expect(Math.abs(multiFieldBox!.y - multiValueBox!.y)).toBeLessThan(2);
-
-  const singleBox = await singleRow.boundingBox();
-  const multiBox = await multiRow.boundingBox();
-  expect(singleBox).not.toBeNull();
-  expect(multiBox).not.toBeNull();
-  expect(singleBox!.height).toBeLessThan(multiBox!.height);
-
-  const nestedHeader = page.getByTestId('timeline-structured-header').filter({ hasText: 'poolInfo[570]' });
-  await expect(nestedHeader).toHaveCount(1);
-  const nestedRow = nestedHeader.locator('xpath=ancestor::tr');
-  const nestedHeaderFrame = nestedRow.getByTestId('timeline-structured-header-frame');
-  await expect(nestedHeader).toContainText('poolInfo[570]');
-  await expect(nestedHeader).not.toContainText('[+4]');
-  await expect(nestedHeader).toContainText('packed');
-  await expect(nestedRow.getByTestId('keyed-variable-context')).toContainText('PoolInfo · packed');
-  expect(await nestedHeaderFrame.evaluate(
-    (element) => element.scrollHeight <= element.clientHeight,
-  )).toBe(true);
-  const nestedHeaderBox = await nestedHeader.boundingBox();
-  const nestedFieldBox = await nestedRow.getByTestId('structured-variable-field').first().boundingBox();
-  const nestedValueBox = await nestedRow.getByTestId('structured-field-change').first().boundingBox();
-  expect(nestedHeaderBox).not.toBeNull();
-  expect(nestedFieldBox).not.toBeNull();
-  expect(nestedValueBox).not.toBeNull();
-  expect(nestedHeaderBox!.y + nestedHeaderBox!.height).toBeLessThanOrEqual(nestedFieldBox!.y + 1);
-  expect(Math.abs(nestedFieldBox!.y - nestedValueBox!.y)).toBeLessThan(2);
-
-  await nestedHeader.click();
-  const nestedDetail = page.getByRole('dialog', { name: 'Variable details: poolInfo[570]' });
-  await expect(nestedDetail).toContainText('poolInfo[570]');
-  await expect(nestedDetail).not.toContainText('[+4]');
-  await expect(nestedDetail).toContainText('packed');
-  await page.keyboard.press('Escape');
-
-  const scroll = page.getByTestId('data-table-scroll');
-  const assertMobileColumnBudget = async (width: number) => {
+  const name = page.getByTestId('contract-name').filter({ hasText: 'Voter', visible: true });
+  await expect(name).toHaveCount(1);
+  for (const row of await page.getByTestId('write-row').all()) {
+    await row.getByRole('button').click();
+  }
+  await expect(page.getByTestId('slot-detail')).toHaveCount(4);
+  for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    await scroll.evaluate((element) => { element.scrollLeft = 0; });
-    const trailingColumnWidth = await page.evaluate(() => (
-      Number.parseFloat(getComputedStyle(document.documentElement).fontSize) * 9
-    ));
+    const scroll = page.getByTestId('data-table-scroll');
     await expect.poll(() => scroll.evaluate(
       (element) => element.scrollWidth - element.clientWidth,
-    )).toBeGreaterThanOrEqual(trailingColumnWidth - 1);
-
-    const scrollBox = await scroll.boundingBox();
-    const contractBox = await page.getByRole('columnheader', { name: 'Contract' }).boundingBox();
-    const slotBox = await page.getByRole('columnheader', { name: 'Slot' }).boundingBox();
-    const stepBox = await page.getByRole('columnheader', { name: 'Step' }).boundingBox();
-    expect(scrollBox).not.toBeNull();
-    expect(contractBox).not.toBeNull();
-    expect(slotBox).not.toBeNull();
-    expect(stepBox).not.toBeNull();
-    expect(Math.abs(scrollBox!.x)).toBeLessThan(2);
-    expect(Math.abs(scrollBox!.width - width)).toBeLessThan(2);
-    expect(contractBox!.x).toBeGreaterThanOrEqual(scrollBox!.x - 1);
-    expect(contractBox!.x + contractBox!.width).toBeLessThanOrEqual(
-      scrollBox!.x + scrollBox!.width + 1,
-    );
-    expect(slotBox!.x).toBeGreaterThanOrEqual(scrollBox!.x + scrollBox!.width - 1);
-    expect(stepBox!.x).toBeGreaterThanOrEqual(slotBox!.x + slotBox!.width - 1);
-
-    const outsideTableOverflow = await page.evaluate(() => Array.from(
-      document.querySelectorAll<HTMLElement>('body *'),
-    ).filter((element) => (
-      !element.closest('[data-testid="data-table-scroll"]')
-      && element.getBoundingClientRect().right > window.innerWidth + 1
-    )).map((element) => `${element.tagName.toLowerCase()}.${element.className}`));
-    expect(outsideTableOverflow).toEqual([]);
-
-    await scroll.evaluate((element) => {
-      element.scrollLeft = element.scrollWidth - element.clientWidth;
-    });
-    await expect.poll(() => scroll.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
-    const revealedSlotBox = await page.getByRole('columnheader', { name: 'Slot' }).boundingBox();
-    const revealedStepBox = await page.getByRole('columnheader', { name: 'Step' }).boundingBox();
-    expect(revealedSlotBox).not.toBeNull();
-    expect(revealedStepBox).not.toBeNull();
-    expect(revealedSlotBox!.x).toBeGreaterThanOrEqual(scrollBox!.x - 1);
-    expect(revealedStepBox!.x + revealedStepBox!.width).toBeLessThanOrEqual(
-      scrollBox!.x + scrollBox!.width + 1,
-    );
-  };
-
-  await assertMobileColumnBudget(390);
-  await assertMobileColumnBudget(320);
-
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await expect.poll(() => scroll.evaluate(
-    (element) => element.scrollWidth - element.clientWidth,
-  )).toBeLessThanOrEqual(1);
-  const contractAddress = singleRow.getByRole('link', { name: '0x6666...6666' });
-  await expect(contractAddress).toBeVisible();
-  await expect(contractAddress).toHaveAttribute('href', `/1/${contract.storage_address}`);
-  await singleRow.getByRole('button', { name: 'Copy contract address' }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(contract.storage_address);
-});
-
-test('grouped view preserves keyed parents and compacts one changed packed member', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  const singleMemberSlot = packedDynamicArrayStructSlot({ index: 20 });
-  const multiMemberSlot = packedDynamicArrayStructSlot({ index: 21, changeBoth: true });
-  const mappingMemberSlot = packedMappingStructSlot({ index: 22 });
-  const contract = resolutionContract({
-    storage_address: '0x6666666666666666666666666666666666666666',
-    code_addresses: ['0x6666666666666666666666666666666666666666'],
-    name: 'Voter',
-    is_verified: true,
-    layout_available: true,
-    counts: {
-      slots_written: 3,
-      sstore_events: 3,
-      net_changed_slots: 3,
-      restored_slots: 0,
-      reverted_only_slots: 0,
-      noop_only_slots: 0,
-      reverted_writes: 0,
-      noop_writes: 0,
-    },
-    slots: [singleMemberSlot, multiMemberSlot, mappingMemberSlot],
-  });
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: resolutionResponse([contract]) });
-  });
-
-  await page.goto(`/1/tx/${RESOLUTION_TX}?view=grouped`);
-  const contractSection = page.getByRole('heading', { name: 'Voter' }).locator('xpath=ancestor::section');
-  await contractSection.getByTestId('contract-toggle').click();
-
-  const singleRow = contractSection.getByTestId('keyed-variable-context')
-    .filter({ hasText: 'proposalData[20]' })
-    .locator('xpath=ancestor::tr');
-  const singlePath = singleRow.getByTestId('keyed-variable-primary');
-  await expect(singlePath).toHaveText('processed');
-  await expect(singleRow.getByTestId('keyed-variable-context')).toContainText('proposalData[20]');
-  await expect(singleRow.getByTestId('keyed-variable-context')).toContainText('bool');
-  await expect(singleRow.getByTestId('value-before')).toContainText('false');
-  await expect(singleRow.getByTestId('value-after')).toContainText('true');
-  await expect(singleRow.getByTestId('structured-variable-fields')).toHaveCount(0);
-
-  const multiParent = contractSection.getByTestId('keyed-variable-primary').filter({
-    hasText: /^proposalData\[21\]$/,
-  });
-  await expect(multiParent).toHaveCount(1);
-  await expect(multiParent.locator('xpath=ancestor::tr')).toContainText('ProposalData');
-  await expect(contractSection.getByText('quorum', { exact: true })).toBeVisible();
-
-  const mappingMemberRow = contractSection.getByTestId('keyed-variable-context')
-    .filter({ hasText: 'proposalData[22]' })
-    .locator('xpath=ancestor::tr');
-  await expect(mappingMemberRow.getByTestId('keyed-variable-primary')).toHaveText('processed');
-
-  await singlePath.click();
-  const pathDetail = page.getByRole('dialog');
-  await expect(pathDetail).toContainText('proposalData[20].processed');
-  await expect(pathDetail.getByRole('button', { name: /Copy mapping key/ })).toHaveCount(0);
-  await page.keyboard.press('Escape');
-
-  const scroll = page.getByTestId('data-table-scroll');
-  expect(await scroll.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-
-  await page.getByRole('button', { name: 'Hex' }).click();
-  const hexSinglePath = singleRow.getByTestId('keyed-variable-primary');
-  await expect(hexSinglePath).toHaveText('processed');
-  await expect(singleRow.getByTestId('keyed-variable-context')).toContainText('proposalData[20]');
-  await expect(singleRow.getByTestId('keyed-variable-context')).toContainText('bool');
-  const compactHex = `${singleMemberSlot.before.value_encoded.slice(0, 8)}...${singleMemberSlot.before.value_encoded.slice(-6)}`;
-  await expect(singleRow.getByTestId('value-before')).toContainText(
-    compactHex,
-  );
-  await expect(singleRow.getByTestId('value-before')).not.toContainText(singleMemberSlot.before.value_encoded);
-  await singleRow.getByTestId('value-before').getByTestId('compact-value').hover();
-  await expect(page.getByRole('dialog')).toHaveText(singleMemberSlot.before.value_encoded);
-  await page.keyboard.press('Escape');
-  await singleRow.getByTestId('value-before').getByRole('button', { name: 'Copy previous value' }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
-    singleMemberSlot.before.value_encoded,
-  );
-});
-
-test('timeline names struct members and stays readable on mobile', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const oldRate = '0x1972B5D65A690De0BC36278AC93D47fd98Bc14f7';
-  const newRate = '0xD3d5C6fc52f3bc29C3aB017d57D9A94A036Ca90f';
-  const oracle = '0xa346BA5E838D6Ee40204A69549c81AB982644150';
-  const oracleEncoded = `0x${'0'.repeat(24)}${oracle.slice(2).toLowerCase()}`;
-  const oldRateEncoded = `0x${'0'.repeat(24)}${oldRate.slice(2).toLowerCase()}`;
-  const newRateEncoded = `0x${'0'.repeat(24)}${newRate.slice(2).toLowerCase()}`;
-  const slots = [
-    configStructSlot({
-      slot: 6,
-      member: 'oracle',
-      typeLabel: 'address',
-      beforeValue: oracle,
-      afterValue: oracle,
-      beforeEncoded: oracleEncoded,
-      afterEncoded: oracleEncoded,
-      step: 1414,
-    }),
-    configStructSlot({
-      slot: 7,
-      member: 'rateCalculator',
-      typeLabel: 'address',
-      beforeValue: oldRate,
-      afterValue: newRate,
-      beforeEncoded: oldRateEncoded,
-      afterEncoded: newRateEncoded,
-      step: 1425,
-    }),
-    configStructSlot({
-      slot: 8,
-      member: 'processed',
-      typeLabel: 'bool',
-      beforeValue: true,
-      afterValue: false,
-      beforeEncoded: `0x${'0'.repeat(63)}1`,
-      afterEncoded: `0x${'0'.repeat(64)}`,
-      step: 1429,
-    }),
-    configScalarSlot({
-      slot: 9,
-      variable: '_status',
-      typeLabel: 'uint8',
-      beforeValue: 1,
-      afterValue: 2,
-      beforeEncoded: `0x${'0'.repeat(63)}1`,
-      afterEncoded: `0x${'0'.repeat(63)}2`,
-      step: 1431,
-    }),
-  ];
-  const contract = resolutionContract({
-    storage_address: '0x6666666666666666666666666666666666666666',
-    code_addresses: ['0x6666666666666666666666666666666666666666'],
-    name: 'ResupplyPairDeployer',
-    is_verified: true,
-    layout_available: true,
-    counts: {
-      slots_written: 4,
-      sstore_events: 4,
-      net_changed_slots: 3,
-      restored_slots: 0,
-      reverted_only_slots: 0,
-      noop_only_slots: 1,
-      reverted_writes: 0,
-      noop_writes: 1,
-    },
-    slots,
-  });
-  const response = resolutionResponse([
-    contract,
-    resolutionContract({
-      storage_address: '0x7777777777777777777777777777777777777777',
-      code_addresses: ['0x7777777777777777777777777777777777777777'],
-      name: 'OtherContract',
-    }),
-  ]);
-  response.global_order = slots.map((slot, ordinal) => ({
-    ordinal,
-    step: slot.changes[0].step,
-    storage_address: contract.storage_address,
-    slot: slot.slot,
-    event_index: 0,
-  }));
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: response });
-  });
-
-  await page.goto(`/1/tx/${RESOLUTION_TX}?view=timeline`);
-
-  const truncatedOracle = `${oracle.slice(0, 6)}...${oracle.slice(-4)}`;
-  const truncatedOldRate = `${oldRate.slice(0, 6)}...${oldRate.slice(-4)}`;
-  const truncatedNewRate = `${newRate.slice(0, 6)}...${newRate.slice(-4)}`;
-  const noopRow = page.getByTestId('timeline-event').filter({ hasText: '_defaultConfigData.oracle' });
-  const changedRow = page.getByTestId('timeline-event').filter({ hasText: '_defaultConfigData.rateCalculator' });
-  const booleanRow = page.getByTestId('timeline-event').filter({ hasText: '_defaultConfigData.processed' });
-  const smallNumberRow = page.getByTestId('timeline-event').filter({ hasText: '_status' });
-
-  // No-op writes show the value once with an unchanged indicator, not an arrow.
-  await expect(noopRow.getByTestId('timeline-value')).toContainText(truncatedOracle);
-  const noopIndicator = noopRow.getByTestId('value-noop-indicator');
-  await expect(noopIndicator).toBeVisible();
-  await expect(noopIndicator).toHaveText('=');
-  await expect(noopIndicator).not.toHaveAttribute('title', /.+/);
-  await expect(noopIndicator.locator('svg')).toHaveCount(0);
-  await noopIndicator.hover();
-  await expect(page.getByRole('dialog', { name: 'Same value written' })).toContainText('Same value written');
-  await changedRow.hover();
-  await expect(page.getByRole('dialog', { name: 'Same value written' })).toHaveCount(0);
-  await expect(noopRow.getByTestId('value-arrow')).toHaveCount(0);
-  await expect(noopRow.getByRole('button', { name: 'Copy oracle' })).toBeVisible();
-  await expect(noopRow.getByRole('button', { name: 'Copy previous oracle' })).toHaveCount(0);
-
-  // Addresses middle-truncate in value cells; copy actions keep full values.
-  await expect(changedRow.getByTestId('timeline-value')).toContainText(truncatedOldRate);
-  await expect(changedRow.getByTestId('timeline-value')).toContainText(truncatedNewRate);
-  await expect(changedRow.getByTestId('timeline-value')).not.toContainText(oldRate);
-  await expect(changedRow.getByTestId('timeline-value')).not.toContainText('rateCalculator');
-  await expect(booleanRow.getByTestId('timeline-value')).toContainText('true→false');
-  await expect(booleanRow.getByRole('button', { name: /Copy (previous|new)/ })).toHaveCount(0);
-  await expect(smallNumberRow.getByTestId('timeline-value')).toContainText('1→2');
-  await expect(smallNumberRow.getByRole('button', { name: /Copy (previous|new)/ })).toHaveCount(0);
-
-  for (const row of [changedRow, booleanRow, smallNumberRow]) {
-    const valueDiff = row.getByTestId('value-diff');
-    const beforeBox = await valueDiff.getByTestId('value-before').boundingBox();
-    const afterBox = await valueDiff.getByTestId('value-after').boundingBox();
-    expect(beforeBox).not.toBeNull();
-    expect(afterBox).not.toBeNull();
-    expect(Math.abs(beforeBox!.x - afterBox!.x)).toBeLessThan(1);
-    expect(afterBox!.y).toBeGreaterThan(beforeBox!.y);
+    )).toBeLessThanOrEqual(1);
+    expect(await pageOverflow(page)).toEqual([]);
   }
-
-  const changedBeforeColor = await changedRow.getByTestId('value-before').getByTestId('compact-value').evaluate(
-    (element) => getComputedStyle(element).color,
-  );
-  const changedAfterColor = await changedRow.getByTestId('value-after').getByTestId('compact-value').evaluate(
-    (element) => getComputedStyle(element).color,
-  );
-  expect(changedAfterColor).not.toBe(changedBeforeColor);
-
-  const changedRowBox = await changedRow.boundingBox();
-  expect(changedRowBox).not.toBeNull();
-  expect(changedRowBox!.height).toBeLessThan(120);
-
-  // Contract stays in the initial viewport; horizontal panning reveals the
-  // lower-priority Slot and Step columns together.
-  const scroll = page.getByTestId('data-table-scroll');
-  const initialScrollBox = await scroll.boundingBox();
-  const initialContractBox = await page.getByRole('columnheader', { name: 'Contract' }).boundingBox();
-  const initialSlotBox = await page.getByRole('columnheader', { name: 'Slot' }).boundingBox();
-  const initialStepBox = await page.getByRole('columnheader', { name: 'Step' }).boundingBox();
-  expect(initialScrollBox).not.toBeNull();
-  expect(initialContractBox).not.toBeNull();
-  expect(initialSlotBox).not.toBeNull();
-  expect(initialStepBox).not.toBeNull();
-  expect(initialContractBox!.x + initialContractBox!.width).toBeLessThanOrEqual(
-    initialScrollBox!.x + initialScrollBox!.width + 1,
-  );
-  expect(initialSlotBox!.x).toBeGreaterThanOrEqual(initialScrollBox!.x + initialScrollBox!.width - 1);
-  expect(initialStepBox!.x).toBeGreaterThanOrEqual(initialSlotBox!.x + initialSlotBox!.width - 1);
-  await expect(changedRow.getByTestId('timeline-contract')).toContainText('ResupplyPairDeployer');
-  await scroll.evaluate((element) => {
-    element.scrollLeft = element.scrollWidth - element.clientWidth;
-  });
-  await expect.poll(() => scroll.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
-  const slotReference = changedRow.getByTestId('slot-reference');
-  await expect(slotReference).toBeVisible();
-  await expect(slotReference).toContainText('7');
-  await expect(changedRow.getByTestId('step-reference')).toContainText('1425');
-  await slotReference.getByText('7', { exact: true }).click();
-  const slotDetail = page.getByRole('dialog');
-  await expect(slotDetail).toContainText(slots[1].slot);
-  await expect(slotDetail.getByRole('button', { name: 'Copy slot' })).toBeVisible();
-  await page.keyboard.press('Escape');
-
-  await smallNumberRow.getByText('_status', { exact: true }).click();
-  const scalarDetail = page.getByRole('dialog', { name: 'Variable details: _status' });
-  await expect(scalarDetail).toContainText('_status');
-  await expect(scalarDetail).toContainText('uint8');
-  await expect(scalarDetail).toContainText(contract.storage_address);
-  await expect(scalarDetail.getByRole('button', { name: /Copy (full path|mapping key)/ })).toHaveCount(0);
-  await page.keyboard.press('Escape');
-
-  const scrollState = await scroll.evaluate((element) => ({
-    clientWidth: element.clientWidth,
-    scrollWidth: element.scrollWidth,
-  }));
-  expect(scrollState.scrollWidth).toBeGreaterThan(scrollState.clientWidth);
-
-  // Value mode changes values only; physical slot notation remains stable.
-  await page.getByRole('button', { name: 'Hex' }).click();
-  const hexSlotReference = slotReference.getByText('7', { exact: true });
-  await expect(hexSlotReference).toBeVisible();
-  await hexSlotReference.click();
-  await expect(page.getByRole('dialog')).toContainText(slots[1].slot);
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Decoded' }).click();
-  await expect(slotReference.getByText('7', { exact: true })).toBeVisible();
-
-  await page.getByRole('button', { name: 'Grouped' }).click();
-  const contractSection = page.getByRole('heading', { name: 'ResupplyPairDeployer' }).locator('xpath=ancestor::section');
-  await contractSection.getByTestId('contract-toggle').click();
-  const groupedAddressRow = contractSection.getByText('_defaultConfigData.rateCalculator', { exact: true }).locator('xpath=ancestor::tr');
-  const groupedNoopRow = contractSection.getByText('_defaultConfigData.oracle', { exact: true }).locator('xpath=ancestor::tr');
-  const groupedBooleanRow = contractSection.getByText('_defaultConfigData.processed', { exact: true }).locator('xpath=ancestor::tr');
-  const groupedSmallNumberRow = contractSection.getByText('_status', { exact: true }).locator('xpath=ancestor::tr');
-  await expect(groupedAddressRow.getByTestId('value-diff').getByRole('button', { name: /Copy (previous|new) value/ })).toHaveCount(2);
-  await expect(groupedNoopRow.getByTestId('value-noop-indicator')).toBeVisible();
-  await expect(groupedNoopRow.getByTestId('value-arrow')).toHaveCount(0);
-  await expect(groupedBooleanRow.getByTestId('value-diff').getByRole('button', { name: 'Copy value' })).toHaveCount(0);
-  await expect(groupedBooleanRow.getByRole('link')).toHaveCount(0);
-  await expect(groupedSmallNumberRow.getByTestId('value-diff').getByRole('button', { name: 'Copy value' })).toHaveCount(0);
-  await expect(groupedBooleanRow.getByTestId('value-diff').locator('[aria-haspopup="dialog"]')).toHaveCount(0);
-  await expect(groupedSmallNumberRow.getByTestId('value-diff').locator('[aria-haspopup="dialog"]')).toHaveCount(0);
-  const groupedAddressDisclosures = groupedAddressRow.getByTestId('value-diff').locator('[aria-haspopup="dialog"]');
-  await expect(groupedAddressDisclosures).toHaveCount(2);
-  await groupedAddressDisclosures.first().hover();
-  const addressDetail = page.getByRole('dialog');
-  await expect(addressDetail).toHaveText(oldRate);
-  const addressDetailMetrics = await addressDetail.evaluate((element) => ({
-    clientWidth: element.clientWidth,
-    scrollWidth: element.scrollWidth,
-    right: element.getBoundingClientRect().right,
-  }));
-  expect(addressDetailMetrics.scrollWidth).toBeLessThanOrEqual(addressDetailMetrics.clientWidth);
-  expect(addressDetailMetrics.right).toBeLessThanOrEqual(383);
-  await groupedAddressRow.getByText('_defaultConfigData.rateCalculator', { exact: true }).hover();
-  await expect(addressDetail).toHaveCount(0);
-  // The slot column (and its copy action) is hidden at mobile widths.
-  await expect(groupedSmallNumberRow.getByRole('button', { name: 'Copy value' })).toHaveCount(0);
 });
 
-test('timeline contains single-key mapping paths on mobile', async ({ page }) => {
+test('the detail copies each key and names the code that wrote', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   const account = '0xe53800000000000000000000000000000000aaf0';
   const implementation = '0x8888888888888888888888888888888888888888';
-  const scalarSlot = configScalarSlot({
-    slot: 25,
-    variable: 'balance_of',
-    typeLabel: 'uint256',
-    beforeValue: '579900000000000000000',
-    afterValue: '600580000000000000000',
-    beforeEncoded: `0x${'00'.repeat(31)}01`,
-    afterEncoded: `0x${'00'.repeat(31)}02`,
-    step: 1700,
-  });
   const slot = {
-    ...scalarSlot,
+    ...scalar('balance_of', 25, 1700, '579900000000000000000', '600580000000000000000'),
     variable_path: `balance_of[${account}]`,
     is_static_slot: false,
     is_mapping: true,
     params: [{ type: 'address', value: account, label: null }],
   };
-  const contract = resolutionContract({
-    storage_address: '0x6666666666666666666666666666666666666666',
-    code_addresses: ['0x6666666666666666666666666666666666666666'],
-    implementation_addresses: [implementation],
-    name: 'YearnV3Vault',
-    is_verified: true,
-    layout_available: true,
-    resolution: { resolved: 1, total: 1 },
-    slots: [slot],
-  });
-  const response = resolutionResponse([
-    contract,
-    resolutionContract({
-      storage_address: '0x7777777777777777777777777777777777777777',
-      code_addresses: ['0x7777777777777777777777777777777777777777'],
-      name: 'OtherContract',
-    }),
-  ]);
-  response.global_order = [{
-    ordinal: 0,
-    step: slot.changes[0].step,
-    storage_address: contract.storage_address,
-    slot: slot.slot,
-    event_index: 0,
-  }];
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: response });
-  });
+  await openReport(page, [{
+    ...namedContract('Vault', '66', [slot]),
+    is_proxy: true,
+    implementation_addresses: [implementation] as never[],
+  }]);
 
-  await page.goto(`/1/tx/${RESOLUTION_TX}?view=timeline`);
-
-  const row = page.getByTestId('timeline-event');
-  const variableCell = row.getByTestId('timeline-variable');
-  const valueCell = row.getByTestId('timeline-value');
-  const path = row.getByTestId('keyed-variable-path');
-  const primary = row.getByTestId('keyed-variable-primary');
-  const base = row.getByTestId('keyed-variable-base');
-  const disclosure = variableCell.locator('[aria-haspopup="dialog"]');
-  await expect(primary).toContainText('balance_of');
-  await expect(primary).toContainText('0xe538...aaf0');
-  const accountCopy = path.getByRole('button', { name: 'Copy mapping key 0xe538...aaf0' });
-  await expect(accountCopy).toBeVisible();
-  await accountCopy.click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(account);
-  expect(await path.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  expect(await valueCell.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  const variableBox = await variableCell.boundingBox();
-  const valueBox = await valueCell.boundingBox();
-  expect(variableBox).not.toBeNull();
-  expect(valueBox).not.toBeNull();
-  expect(variableBox!.x + variableBox!.width).toBeLessThanOrEqual(valueBox!.x + 1);
-
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await base.click();
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-  const pathDetail = page.getByRole('dialog', { name: `Variable details: ${slot.variable_path}` });
-  await expect(pathDetail).toContainText(slot.variable_path);
-  await expect(pathDetail).toContainText('uint256');
-  await expect(pathDetail).toContainText('YearnV3Vault');
-  await expect(pathDetail).toContainText(contract.storage_address);
-  await expect(pathDetail).toContainText(implementation);
-  await expect(pathDetail.getByText('Written via', { exact: true })).toHaveCount(0);
-  await expect(pathDetail.getByText('via', { exact: true })).toBeVisible();
-  await expect(pathDetail.getByRole('link', { name: contract.storage_address })).toHaveAttribute(
-    'href',
-    `https://etherscan.io/address/${contract.storage_address}`,
-  );
-  await expect(pathDetail.getByRole('link', { name: implementation })).toHaveAttribute(
-    'href',
-    `https://etherscan.io/address/${implementation}`,
-  );
-  const contractLabelBox = await pathDetail.getByText('Contract', { exact: true }).boundingBox();
-  const variableLabelBox = await pathDetail.getByText('Variable', { exact: true }).boundingBox();
-  expect(contractLabelBox).not.toBeNull();
-  expect(variableLabelBox).not.toBeNull();
-  expect(variableLabelBox!.y).toBeLessThan(contractLabelBox!.y);
-  const variableNameSize = await pathDetail.getByTestId('detail-variable-name').first().evaluate(
-    (element) => parseFloat(getComputedStyle(element).fontSize),
-  );
-  const variableKeySize = await pathDetail.getByTestId('detail-variable-key').evaluate(
-    (element) => parseFloat(getComputedStyle(element).fontSize),
-  );
-  expect(variableKeySize).toBeLessThan(variableNameSize);
-  const appearance = await pathDetail.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return {
-      backgroundColor: style.backgroundColor,
-      borderRadius: parseFloat(style.borderRadius),
-      boxShadow: style.boxShadow,
-    };
-  });
-  expect(appearance.backgroundColor).toBe(await page.evaluate(
-    () => getComputedStyle(document.body).backgroundColor,
-  ));
-  expect(appearance.borderRadius).toBeGreaterThan(0);
-  expect(appearance.boxShadow).not.toBe('none');
-  const detailBox = await pathDetail.boundingBox();
-  expect(detailBox).not.toBeNull();
-  expect(detailBox!.x).toBeGreaterThanOrEqual(7);
-  expect(detailBox!.x + detailBox!.width).toBeLessThanOrEqual(383);
-  expect(detailBox!.height).toBeLessThanOrEqual(180);
-
-  await pathDetail.getByRole('button', { name: 'Copy mapping key 0xe538...aaf0' }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(account);
-  await pathDetail.getByRole('button', { name: 'Copy storage contract address' }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(contract.storage_address);
-  await pathDetail.getByRole('button', { name: `Copy implementation address 0x8888...8888` }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(implementation);
-
-  await page.keyboard.press('Escape');
-  await expect(pathDetail).toHaveCount(0);
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await base.hover();
-  await expect(page.getByRole('dialog', { name: `Variable details: ${slot.variable_path}` })).toBeVisible();
+  const row = page.getByTestId('write-row');
+  await expect(row.getByTestId('write-variable')).toHaveText('balance_of[0xe538…aaf0]');
+  await expect(row.getByTestId('value-after')).toHaveText('6.0058e20', { useInnerText: true });
+  // Anywhere on the row opens the detail, not only the number.
+  await row.getByTestId('write-variable').click();
+  const detail = page.getByTestId('slot-detail');
+  await expect(detail.getByTestId('value-difference')).toHaveText('+20680000000000000000');
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await detail.getByRole('button', { name: 'Copy mapping key 0xe538…aaf0' }).click();
+  await expect.poll(clipboard).toBe(account);
+  await detail.getByRole('button', { name: 'Copy slot' }).click();
+  await expect.poll(clipboard).toBe(slot.slot);
+  await detail.getByRole('button', { name: 'Copy implementation address 0x8888…8888' }).click();
+  await expect.poll(clipboard).toBe(implementation);
 });
 
-test('transaction summary, controls, and copy actions stay compact at wide widths', async ({ page }) => {
+test('transaction controls share one compact row at wide widths', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  const contracts = ['11', '22', '33', '44'].map((byte) => resolutionContract({
-    storage_address: `0x${byte.repeat(20)}`,
-    code_addresses: [`0x${byte.repeat(20)}`],
-    name: `Contract${byte}`,
-    is_verified: true,
-    layout_available: true,
-  }));
-  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
-    await route.fulfill({ json: resolutionResponse(contracts) });
-  });
+  await openReport(page, ['11', '22', '33', '44'].map((byte) => (
+    namedContract(`Contract${byte}`, byte, [scalar('value', 1, Number(byte), '1', '2')])
+  )));
 
-  await page.goto(`/1/tx/${RESOLUTION_TX}`);
-
-  const reportBox = await page.getByTestId('transaction-report').boundingBox();
-  const summaryBox = await page.getByTestId('transaction-summary').boundingBox();
-  expect(reportBox).not.toBeNull();
-  expect(summaryBox).not.toBeNull();
-  expect(reportBox!.width).toBeLessThanOrEqual(1350);
-  expect(summaryBox!.width).toBeLessThanOrEqual(970);
-  await expect(page.getByText('TXN', { exact: true })).toBeVisible();
-  await expect(page.getByText('SUCCESS', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('group', { name: 'View' })).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Values' })).toBeVisible();
-  await expect(page.getByText('Values', { exact: true })).toHaveCount(0);
-  const viewBox = await page.getByRole('group', { name: 'View' }).boundingBox();
-  const valuesBox = await page.getByRole('group', { name: 'Values' }).boundingBox();
-  expect(viewBox).not.toBeNull();
-  expect(valuesBox).not.toBeNull();
-  expect(viewBox!.height).toBeLessThanOrEqual(30);
-  expect(valuesBox!.height).toBeLessThanOrEqual(30);
-  expect(Math.abs(viewBox!.height - valuesBox!.height)).toBeLessThanOrEqual(1);
-  expect(Math.abs(viewBox!.y - valuesBox!.y)).toBeLessThanOrEqual(1);
-  expect(valuesBox!.x).toBeGreaterThanOrEqual(viewBox!.x + viewBox!.width);
-  expect(await page.getByRole('button', { name: 'Timeline' }).evaluate(
-    (element) => element.scrollWidth <= element.clientWidth,
-  )).toBe(true);
-  const searchBox = await page.getByPlaceholder('Search contract, address, slot, or variable').boundingBox();
-  const controlsBox = await page.getByTestId('transaction-view-controls').boundingBox();
-  const toolbarBox = await page.getByTestId('transaction-controls').boundingBox();
-  expect(searchBox).not.toBeNull();
-  expect(controlsBox).not.toBeNull();
-  expect(toolbarBox).not.toBeNull();
-  expect(searchBox!.x).toBeGreaterThanOrEqual(valuesBox!.x + valuesBox!.width);
-  expect(searchBox!.x + searchBox!.width).toBeGreaterThanOrEqual(toolbarBox!.x + toolbarBox!.width - 2);
-  expect(Math.abs(searchBox!.height - viewBox!.height)).toBeLessThanOrEqual(1);
-  expect(Math.abs(
-    searchBox!.y + searchBox!.height / 2 - (controlsBox!.y + controlsBox!.height / 2),
-  )).toBeLessThanOrEqual(1);
-  await expect(page.getByText('Contract', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('Activity', { exact: true })).toHaveCount(0);
+  const box = async (locator: ReturnType<Page['locator']>) => (await locator.boundingBox())!;
+  const report = await box(page.getByTestId('transaction-report'));
+  expect(report.width).toBeLessThanOrEqual(1350);
+  await expect(page.getByText('Success', { exact: true })).toBeVisible();
+  const view = await box(page.getByRole('group', { name: 'View' }));
+  const values = await box(page.getByRole('group', { name: 'Values' }));
+  const filter = await box(page.getByPlaceholder(FILTER));
+  for (const control of [values, filter]) {
+    expect(Math.abs(control.height - view.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(control.y - view.y)).toBeLessThanOrEqual(1);
+  }
+  expect(filter.x).toBeGreaterThan(view.x + view.width);
+  expect(values.x).toBeGreaterThan(filter.x + filter.width);
 
   await page.getByRole('button', { name: 'Copy sender address' }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(RESOLUTION_FROM);
   await expect(page.getByRole('button', { name: 'Copy recipient address' })).toBeVisible();
 });
 
-test('transaction summary and controls wrap cleanly at narrow widths', async ({ page }) => {
+test('transaction controls wrap as whole rows at narrow widths', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const contracts = ['11', '22', '33', '44'].map((byte) => resolutionContract({
-    storage_address: `0x${byte.repeat(20)}`,
-    code_addresses: [`0x${byte.repeat(20)}`],
-    name: `Contract${byte}`,
-    is_verified: true,
-    layout_available: true,
-  }));
+  const contracts = ['11', '22', '33', '44'].map((byte) => (
+    namedContract(`Contract${byte}`, byte, [scalar('value', 1, Number(byte), '1', '2')])
+  ));
   await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
     await route.fulfill({ json: { ...resolutionResponse(contracts), status: 'reverted' } });
   });
-
   await page.goto(`/1/tx/${RESOLUTION_TX}`);
 
-  await expect(page.getByText('TXN', { exact: true })).toBeVisible();
   await expect(page.getByText('Reverted', { exact: true })).toBeVisible();
-  await expect(page.getByText('SUCCESS', { exact: true })).toHaveCount(0);
-  const viewBox = await page.getByRole('group', { name: 'View' }).boundingBox();
-  const valuesBox = await page.getByRole('group', { name: 'Values' }).boundingBox();
-  const searchBox = await page.getByPlaceholder('Search contract, address, slot, or variable').boundingBox();
-  expect(viewBox).not.toBeNull();
-  expect(valuesBox).not.toBeNull();
-  expect(searchBox).not.toBeNull();
-  expect(Math.abs(viewBox!.y - valuesBox!.y)).toBeLessThanOrEqual(1);
-  expect(valuesBox!.x).toBeGreaterThanOrEqual(viewBox!.x + viewBox!.width);
-  expect(searchBox!.y).toBeGreaterThanOrEqual(Math.max(
-    viewBox!.y + viewBox!.height,
-    valuesBox!.y + valuesBox!.height,
-  ));
-  expect(searchBox!.width).toBeGreaterThanOrEqual(300);
-  const overflowing = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('body *'))
-    .filter((element) => element.getBoundingClientRect().right > window.innerWidth + 1)
-    .map((element) => `${element.tagName.toLowerCase()}.${element.className}`)
-    .slice(0, 10));
-  expect(overflowing).toEqual([]);
+  const view = (await page.getByRole('group', { name: 'View' }).boundingBox())!;
+  const values = (await page.getByRole('group', { name: 'Values' }).boundingBox())!;
+  const filter = (await page.getByPlaceholder(FILTER).boundingBox())!;
+  expect(Math.abs(view.y - values.y)).toBeLessThanOrEqual(1);
+  expect(values.x).toBeGreaterThanOrEqual(view.x + view.width);
+  expect(filter.y).toBeGreaterThanOrEqual(view.y + view.height);
+  expect(filter.width).toBeGreaterThanOrEqual(300);
+  expect(await pageOverflow(page)).toEqual([]);
 });
 
 test('transient resolution retries once automatically and then offers a manual retry', async ({ page }) => {
   let requests = 0;
   await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
     requests += 1;
+    const slots = [scalar('value', 1, 1, '1', '2')];
     const contract = requests < 3
       ? resolutionContract({
           resolution_status: 'timed_out',
           errors: ['0x1111: TimeoutError: historical resolution failed'],
+          slots,
         })
       : resolutionContract({
           name: 'RecoveredContract',
@@ -1784,6 +1163,7 @@ test('transient resolution retries once automatically and then offers a manual r
           layout_available: true,
           resolution_status: 'resolved',
           resolution: { resolved: 1, total: 1 },
+          slots,
         });
     await route.fulfill({ json: resolutionResponse([contract]) });
   });
@@ -1791,291 +1171,138 @@ test('transient resolution retries once automatically and then offers a manual r
   await page.goto(`/1/tx/${RESOLUTION_TX}`);
 
   await expect.poll(() => requests).toBe(2);
-  await expect(page.getByRole('heading', { name: 'Resolution timed out' })).toBeVisible();
+  await expect(page.getByTestId('contract-note')).toContainText('Name and layout lookup timed out');
   await expect(page.getByText(/Data quality/)).toHaveCount(0);
   const retry = page.getByRole('button', { name: 'Retry contract resolution' });
   await expect(retry).toBeVisible();
   await expect(retry).toHaveAttribute('title', 'Retry unresolved contract names and storage layouts.');
-  await expect(retry.locator('svg')).toHaveCount(1);
   await retry.click();
-  await expect(page.getByRole('heading', { name: 'RecoveredContract' })).toBeVisible();
+  await expect(page.getByTestId('contract-name').filter({ hasText: 'RecoveredContract', visible: true })).toBeVisible();
   await expect(retry).toHaveCount(0);
 });
 
-test('all writes remain visible without interpretive classification controls', async ({ page }) => {
+test('every write of a restored slot stays visible', async ({ page }) => {
   await page.goto(`/1/tx/${RESTORED_TX}`);
 
-  await expect(page.getByRole('heading', { name: '0x7fe79d...2b7cac' })).toBeVisible();
-  await expect(page.getByTestId('summary-writes').getByText('5', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('summary-slots').getByText('4', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Grouped' })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByTestId('contract-toggle').click();
+  await expect(page.getByRole('heading', { name: '0x7fe79d06…ae2b7cac' })).toBeVisible();
+  await expect(page.getByTestId('transaction-summary')).toHaveText('5 writes to 4 slots in 1 contract');
+  await expect(page.getByTestId('write-row')).toHaveCount(5);
+  await expect(page.getByTestId('write-count').getByText('1 of 2')).toBeVisible();
+  await expect(page.getByTestId('write-count').getByText('2 of 2')).toBeVisible();
 
-  const groupedRows = page.getByTestId('slot-value').locator('xpath=ancestor::tr');
-  await expect(groupedRows).toHaveCount(4);
-  for (const row of await groupedRows.all()) {
-    await expect(row.locator('td').last()).toHaveText(/^\d+$/);
-  }
-
-  await page.getByRole('button', { name: 'Expand write history' }).click();
-  const historyRows = page.getByTestId('interim-value').locator('xpath=ancestor::tr');
-  await expect(historyRows).toHaveCount(2);
-  for (const row of await historyRows.all()) {
-    await expect(row.locator('td').last()).toHaveText(/^\d+$/);
-  }
-  await expect(page.getByText('1/2')).toBeVisible();
-  await expect(page.getByText('2/2')).toBeVisible();
-  await expect(page.getByText('restored', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'By contract' }).click();
+  await expect(page.getByTestId('write-row')).toHaveCount(4);
+  await expect(page.getByTestId('write-count').getByText('×2')).toBeVisible();
 });
 
-test('reverted child writes remain grouped and in the global timeline', async ({ page }) => {
+test('reverted child writes stay in order and are marked', async ({ page }) => {
   test.slow();
   await page.goto(`/1/tx/${REVERTED_WRITES_TX}`);
 
-  await expect(page.getByRole('heading', { name: '0x561dd6...742ae2' })).toBeVisible({
+  await expect(page.getByRole('heading', { name: '0x561dd631…9c742ae2' })).toBeVisible({
     timeout: 120_000,
   });
-  await expect(page.getByRole('button', { name: 'Grouped' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByPlaceholder('Search contract, address, slot, or variable')).toBeVisible();
-  await expect(page.getByText(/reverted writes?/, { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId('transaction-summary')).toContainText(/\d+ reverted/);
+  await expect(page.getByTestId('write-row')).toHaveCount(386);
+  await expect(page.getByTestId('write-row').getByText('reverted', { exact: true }).first()).toBeVisible();
 
-  await page.getByRole('button', { name: 'Timeline' }).click();
-  await expect(page.getByTestId('timeline-event')).toHaveCount(386);
-  await expect(page.getByText('reverted', { exact: true }).first()).toBeVisible();
-  const firstTimelineRow = page.getByTestId('timeline-event').first();
-  const slotBox = await firstTimelineRow.getByTestId('slot-reference').boundingBox();
-  const stepBox = await firstTimelineRow.getByTestId('step-reference').boundingBox();
-  expect(slotBox).not.toBeNull();
-  expect(stepBox).not.toBeNull();
-  expect(slotBox!.x + slotBox!.width).toBeLessThanOrEqual(stepBox!.x);
   await page.getByRole('button', { name: 'Hex' }).click();
-  await expect(page).toHaveURL(new RegExp('values=hex'));
+  await expect(page).toHaveURL(/values=hex/);
   await expect(page.getByRole('button', { name: 'Hex' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(firstTimelineRow.getByTestId('timeline-value')).toContainText('0x');
+  await expect(page.getByTestId('write-row').first().getByTestId('value-before')).toContainText('0x');
 });
 
 test('verified sources recover proxy, namespace, legacy, and Vyper variable names', async ({ page }) => {
   test.slow();
-  await page.goto(`/1/tx/${SOURCE_LAYOUT_TX}`);
+  await page.goto(`/1/tx/${SOURCE_LAYOUT_TX}?view=contract`);
 
-  await expect(page.getByTestId('summary-writes').getByText('74', { exact: true })).toBeVisible({
+  await expect(page.getByTestId('transaction-summary')).toHaveText('74 writes to 51 slots in 13 contracts', {
     timeout: 120_000,
   });
-  await expect(page.getByTestId('summary-slots').getByText('51', { exact: true })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Storage owners' })).toHaveCount(0);
-  await expect(page.getByTestId('contract-toggle')).toHaveCount(13);
-  for (const toggle of await page.getByTestId('contract-toggle').all()) {
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('write-group')).toHaveCount(13);
+  for (const name of ['GnosisSafe', 'YearnV3Vault', 'Vat', 'WithdrawalQueueERC721']) {
+    await expect(page.getByTestId('contract-name').filter({ hasText: name, visible: true }).first()).toBeVisible();
   }
-  await expect(page.getByRole('heading', { name: 'GnosisSafe' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'YearnV3Vault' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Vat' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'WithdrawalQueueERC721' })).toBeVisible();
 
-  const safeSection = page.getByRole('heading', { name: 'GnosisSafe' }).locator('xpath=ancestor::section');
-  await expect(safeSection.getByText('0x1638...0ff7', { exact: true })).toBeVisible();
-  await expect(safeSection.getByRole('button', { name: 'Copy' })).toBeVisible();
+  const filter = page.getByPlaceholder(FILTER);
+  const variables = page.getByTestId('write-variable');
+  await filter.fill('nonreentrant.lock');
+  await expect(variables.first()).toHaveText('nonreentrant.lock');
+  // The lock ends where it started.
+  await expect(page.getByTestId('value-unchanged').first()).toHaveText('no change');
 
-  const search = page.getByPlaceholder('Search contract, address, slot, or variable');
-  await search.fill('nonreentrant.lock');
-  await expect(page.getByTestId('contract-toggle')).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByText('nonreentrant.lock', { exact: true })).toBeVisible();
-  // The lock is written back to its starting value, so it renders once
-  // with the unchanged indicator instead of a before → after arrow.
-  await expect(page.getByTestId('value-noop-indicator').first()).toBeVisible();
+  await filter.fill('current_debt');
+  await expect(variables.filter({ hasText: /\.current_debt$/ })).toHaveCount(2);
 
-  await search.fill('current_debt');
-  await expect(page.getByText('current_debt', { exact: true })).toHaveCount(2);
-
-  await search.fill('lastRequestId');
-  await expect(page.getByText('lastRequestId', { exact: true })).toBeVisible();
-
-  const valueDiff = page.getByTestId('value-diff').first();
-  const beforeBox = await valueDiff.getByTestId('value-before').boundingBox();
-  const afterBox = await valueDiff.getByTestId('value-after').boundingBox();
-  const arrowBox = await valueDiff.getByTestId('value-arrow').boundingBox();
-  expect(beforeBox).not.toBeNull();
-  expect(afterBox).not.toBeNull();
-  expect(arrowBox).not.toBeNull();
-  expect(Math.abs(beforeBox!.x - afterBox!.x)).toBeLessThan(1);
-  expect(Math.abs(beforeBox!.y - arrowBox!.y)).toBeLessThan(1);
-  expect(arrowBox!.x).toBeGreaterThanOrEqual(beforeBox!.x + beforeBox!.width);
-  expect(afterBox!.y).toBeGreaterThan(beforeBox!.y);
+  await filter.fill('lastRequestId');
+  await expect(variables.filter({ hasText: 'lastRequestId' }).first()).toBeVisible();
 });
 
 test('nested mappings inside mapping structs show the full resolved path', async ({ page }) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto(`/1/tx/${NESTED_STRUCT_MAPPING_TX}`);
+  await page.getByPlaceholder(FILTER).fill('lastExecutionTimestamp');
 
-  const search = page.getByPlaceholder('Search contract, address, slot, or variable');
-  await search.fill('lastExecutionTimestamp');
+  const row = page.getByTestId('write-row');
+  await expect(row).toHaveCount(1);
+  await expect(row.getByTestId('contract-name')).toHaveText('borgCore');
+  await expect(row.getByTestId('write-variable')).toHaveText(
+    'policy[0x40a2…130d].methods[0x8d80ff0a].lastExecutionTimestamp',
+  );
 
-  await expect(page.getByRole('heading', { name: 'borgCore' })).toBeVisible();
-  const variable = page.getByTestId('keyed-variable-path');
-  await expect(variable.getByText('lastExecutionTimestamp', { exact: true })).toBeVisible();
-  await expect(variable.getByText('policy', { exact: true })).toBeVisible();
-  await expect(variable.getByText('0x40a2...130d', { exact: true })).toBeVisible();
-  await expect(variable.getByText('methods', { exact: true })).toBeVisible();
-  await expect(variable.getByText('0x8d80ff0a', { exact: true })).toBeVisible();
-  await expect(variable.getByText('uint256', { exact: true })).toBeVisible();
-  await expect(variable.getByText('PolicyItem', { exact: true })).toHaveCount(0);
-
-  const primaryBox = await variable.getByTestId('keyed-variable-primary').boundingBox();
-  const contextBox = await variable.getByTestId('keyed-variable-context').boundingBox();
-  const nestedKeyLines = variable.getByTestId('keyed-variable-key-line');
-  await expect(nestedKeyLines).toHaveCount(2);
-  const policyLineBox = await nestedKeyLines.nth(0).boundingBox();
-  const methodsLineBox = await nestedKeyLines.nth(1).boundingBox();
-  expect(primaryBox).not.toBeNull();
-  expect(contextBox).not.toBeNull();
-  expect(policyLineBox).not.toBeNull();
-  expect(methodsLineBox).not.toBeNull();
-  expect(contextBox!.y).toBeGreaterThan(primaryBox!.y);
-  expect(methodsLineBox!.y).toBeGreaterThan(policyLineBox!.y);
-
-  const ownerCopy = variable.getByRole('button', { name: 'Copy mapping key 0x40a2...130d' });
-  const selectorCopy = variable.getByRole('button', { name: 'Copy mapping key 0x8d80ff0a' });
-  await expect(ownerCopy).toBeVisible();
-  await expect(selectorCopy).toBeVisible();
-  await ownerCopy.click();
+  await row.getByRole('button').click();
+  const path = page.getByTestId('slot-detail').getByTestId('full-storage-path');
+  await path.getByRole('button', { name: 'Copy mapping key 0x40a2…130d' }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
     '0x40a2accbd92bca938b02010e17a5b8929b49130d',
   );
-  await selectorCopy.click();
+  await path.getByRole('button', { name: 'Copy mapping key 0x8d80ff0a' }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('0x8d80ff0a');
-
-  await page.getByRole('button', { name: 'Timeline' }).click();
-  await expect(page).toHaveURL(new RegExp(`/${NESTED_STRUCT_MAPPING_TX}\\?.*view=timeline`));
-  const timelineVariable = page.getByTestId('keyed-variable-path');
-  await expect(timelineVariable.getByTestId('keyed-variable-primary')).toHaveText('lastExecutionTimestamp');
-  await expect(timelineVariable.getByTestId('keyed-variable-key-line')).toHaveCount(2);
-  await expect(timelineVariable.getByRole('button', { name: 'Copy mapping key 0x40a2...130d' })).toBeVisible();
 });
 
-test('multi-key mappings stay compact and copy their individual keys', async ({ page }) => {
-  test.slow();
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto(`/1/tx/${SOURCE_LAYOUT_TX}?focus=${LIDO_ADDRESS}`);
-
-  await expect(page.getByRole('heading', { name: '0x3353c2...14cd60' })).toBeVisible({
-    timeout: 120_000,
-  });
-  const lidoSection = page.getByRole('heading', { name: 'Lido' }).locator('xpath=ancestor::section');
-  await expect(lidoSection.getByTestId('contract-toggle')).toHaveAttribute('aria-expanded', 'true');
-  const keyedVariables = lidoSection.getByTestId('keyed-variable-path');
-  await expect(keyedVariables).toHaveCount(3);
-
-  const allowance = keyedVariables.filter({ hasText: 'allowances' }).first();
-  await expect(allowance.getByTestId('keyed-variable-primary')).toHaveText('allowances');
-  await expect(allowance.getByText('0x470e...7435', { exact: true })).toBeVisible();
-  await expect(allowance.getByText('0x889e...f9b1', { exact: true })).toBeVisible();
-  await expect(allowance.getByText('uint256', { exact: true })).toBeVisible();
-  await expect(allowance).not.toContainText('0x470e0e048f85cfd72eef325895e02c8d297e7435');
-
-  const keyLines = allowance.getByTestId('keyed-variable-key-line');
-  await expect(keyLines).toHaveCount(2);
-  const firstKeyBox = await keyLines.nth(0).boundingBox();
-  const secondKeyBox = await keyLines.nth(1).boundingBox();
-  expect(firstKeyBox).not.toBeNull();
-  expect(secondKeyBox).not.toBeNull();
-  expect(secondKeyBox!.y).toBeGreaterThan(firstKeyBox!.y);
-  expect(Math.abs(secondKeyBox!.x - firstKeyBox!.x)).toBeLessThan(1);
-
-  const shares = keyedVariables.filter({ hasText: 'shares' }).first();
-  await expect(shares.getByTestId('keyed-variable-key-line')).toHaveCount(0);
-  await expect(shares.getByTestId('keyed-variable-primary')).toContainText('shares[0x470e...7435]');
-
-  const ownerCopy = allowance.getByRole('button', { name: 'Copy mapping key 0x470e...7435' });
-  const spenderCopy = allowance.getByRole('button', { name: 'Copy mapping key 0x889e...f9b1' });
-  await ownerCopy.click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
-    '0x470e0e048f85cfd72eef325895e02c8d297e7435',
-  );
-  await spenderCopy.click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
-    '0x889edc2edab5f40e902b864ad4d7ade8e412f9b1',
-  );
-});
-
-test('storage evidence remains contained and operable at narrow widths', async ({ page }) => {
+test('multi-key mappings read on one line and open from a contract link', async ({ page }) => {
   test.slow();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/1/tx/${SOURCE_LAYOUT_TX}?focus=${LIDO_ADDRESS}`);
 
-  const lidoSection = page.getByRole('heading', { name: 'Lido' }).locator('xpath=ancestor::section');
-  const toggle = lidoSection.getByTestId('contract-toggle');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true', {
-    timeout: 120_000,
-  });
+  const lido = page.locator(`#owner-${LIDO_ADDRESS.slice(2)}`);
+  await expect(lido).toBeInViewport({ timeout: 120_000 });
+  await expect(lido.getByTestId('write-row')).toHaveCount(3);
+  await expect(lido.getByTestId('write-variable').filter({ hasText: 'allowances' })).toContainText('][');
+  expect(await pageOverflow(page)).toEqual([]);
+
+  const toggle = lido.getByTestId('write-row').first().getByRole('button');
   await toggle.focus();
   await page.keyboard.press('Enter');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-
-  const scroller = lidoSection.getByTestId('data-table-scroll');
-  await expect(scroller).toBeVisible();
-  // With slot/step hidden at mobile widths the table fits the viewport.
-  expect(await scroller.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-  const overflowing = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('body *'))
-    .filter((element) => (
-      !element.closest('[data-testid="data-table-scroll"]')
-      && element.getBoundingClientRect().right > window.innerWidth + 1
-    ))
-    .map((element) => `${element.tagName.toLowerCase()}.${element.className}`)
-    .slice(0, 10));
-  expect(overflowing).toEqual([]);
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflowX)).toBe('hidden');
+  await expect(lido.getByTestId('slot-detail')).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('storage detail disclosure matches the active theme and supports focus and Escape', async ({ page }) => {
+test('hover detail matches the active theme and closes when the pointer leaves', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.goto(`/1/tx/${NESTED_STRUCT_MAPPING_TX}`);
-  await page.getByPlaceholder('Search contract, address, slot, or variable').fill('lastExecutionTimestamp');
+  await openReport(page, [namedContract('Vault', '66', [structuredValueSlot()])]);
 
-  const variable = page.getByTestId('keyed-variable-path');
-  await expect(variable.getByText('0x40a2...130d', { exact: true })).not.toHaveAttribute('title', /.+/);
-  const disclosure = variable.locator('xpath=ancestor::*[@tabindex="0"][1]');
-  await disclosure.focus();
-  const lightDetail = page.getByRole('dialog');
-  await expect(lightDetail).toBeVisible();
-  await expect(lightDetail).toHaveCount(1);
-  const lightStyle = await lightDetail.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return {
-      backgroundColor: style.backgroundColor,
-      borderRadius: style.borderRadius,
-      boxShadow: style.boxShadow,
-      color: style.color,
-      paddingTop: style.paddingTop,
-    };
-  });
-  expect(lightStyle).toMatchObject({
-    backgroundColor: 'rgb(255, 255, 255)',
-    borderRadius: '8px',
-    color: 'rgb(51, 51, 51)',
-    paddingTop: '8px',
-  });
-  expect(lightStyle.boxShadow).not.toBe('none');
-
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const variable = page.getByTestId('write-variable').getByTestId('storage-path');
+  const detail = page.getByRole('dialog');
+  const colors = () => detail.evaluate((element) => ({
+    detail: getComputedStyle(element).backgroundColor,
+    page: getComputedStyle(document.body).backgroundColor,
+    shadow: getComputedStyle(element).boxShadow,
+  }));
+  await variable.hover();
+  await expect(detail).toHaveCount(1);
+  const light = await colors();
+  expect(light.detail).toBe(light.page);
+  expect(light.shadow).not.toBe('none');
+  await page.mouse.move(0, 0);
+  await expect(detail).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Switch to dark mode' }).click();
-  await disclosure.focus();
-  const darkDetail = page.getByRole('dialog');
-  await expect(darkDetail).toBeVisible();
-  const darkStyle = await darkDetail.evaluate((element) => {
-    const detailStyle = getComputedStyle(element);
-    const bodyStyle = getComputedStyle(document.body);
-    return {
-      backgroundColor: detailStyle.backgroundColor,
-      bodyBackgroundColor: bodyStyle.backgroundColor,
-      color: detailStyle.color,
-      bodyColor: bodyStyle.color,
-    };
-  });
-  expect(darkStyle.backgroundColor).toBe(darkStyle.bodyBackgroundColor);
-  expect(darkStyle.color).toBe(darkStyle.bodyColor);
-  expect(darkStyle.backgroundColor).not.toBe(lightStyle.backgroundColor);
+  await variable.hover();
+  await expect(detail).toBeVisible();
+  const dark = await colors();
+  expect(dark.detail).toBe(dark.page);
+  expect(dark.detail).not.toBe(light.detail);
 });

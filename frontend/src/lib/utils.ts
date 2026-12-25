@@ -19,10 +19,6 @@ export function isAddress(value: string): boolean {
   return /^0x[a-fA-F0-9]{40}$/.test(value);
 }
 
-export function isTxHash(value: string): boolean {
-  return /^0x[a-fA-F0-9]{64}$/.test(value);
-}
-
 const COPY_TEXT_LENGTH = 20;
 const COPY_NUMERIC_DIGITS = 12;
 
@@ -38,7 +34,6 @@ export function shouldShowCopyAction(value: unknown, display?: string): boolean 
     raw = String(value);
   }
   if (display !== undefined && display !== raw) return true;
-  if (isAddress(raw) || isTxHash(raw)) return true;
   if (/^0x[a-fA-F0-9]{8,}$/.test(raw)) return true;
 
   const numeric = raw.replace(/,/g, '');
@@ -51,28 +46,12 @@ export function shouldShowCopyAction(value: unknown, display?: string): boolean 
 
 export function truncateAddress(address: string): string {
   if (address.length !== 42) return address;
-  return `${address.slice(0, 6)}...${address.slice(-4)}`;
+  return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
 
 export function truncateHash(hash: string, chars = 8): string {
   if (hash.length <= chars * 2 + 3) return hash;
-  return `${hash.slice(0, chars + 2)}...${hash.slice(-chars)}`;
-}
-
-export function truncateTxHash(hash: string): string {
-  return truncateHash(hash, 6);
-}
-
-function tryParseBigInt(value: string): bigint | null {
-  const cleaned = value.replace(/,/g, '');
-  if (/^-?\d+$/.test(cleaned)) {
-    try {
-      return BigInt(cleaned);
-    } catch {
-      return null;
-    }
-  }
-  return null;
+  return `${hash.slice(0, chars + 2)}…${hash.slice(-chars)}`;
 }
 
 const RECENT_SEARCHES_KEY = 'slotscan_recent_inspections';
@@ -158,141 +137,4 @@ export function updateRecentSearchName(chain: string, address: string, name: str
   } catch {
     // localStorage not available
   }
-}
-
-/**
- * Format a raw BigInt value with commas (no abbreviations)
- */
-function formatBigNumber(value: string | number | bigint): string {
-  try {
-    const str = String(value);
-    // Handle decimal numbers
-    if (str.includes('.')) {
-      const [intPart, decPart] = str.split('.');
-      return `${BigInt(intPart).toLocaleString()}.${decPart}`;
-    }
-    return BigInt(str).toLocaleString();
-  } catch {
-    return String(value);
-  }
-}
-
-/**
- * Digits above which integers display in compact scientific form.
- * Full precision stays available via copy actions and tooltips.
- */
-const COMPACT_NUMERIC_DIGITS = 15;
-
-/**
- * Compact display for very large integers, e.g. 1e27 or 1.2345e21.
- * Returns null when the value is small enough to display in full.
- */
-function formatCompactNumber(value: bigint): string | null {
-  const negative = value < BigInt(0);
-  const digits = (negative ? -value : value).toString();
-  if (digits.length <= COMPACT_NUMERIC_DIGITS) return null;
-  const fraction = digits.slice(1, 5).replace(/0+$/, '');
-  const mantissa = fraction ? `${digits[0]}.${fraction}` : digits[0];
-  return `${negative ? '-' : ''}${mantissa}e${digits.length - 1}`;
-}
-
-/**
- * Format decoded value for display. Very large integers compact to
- * scientific notation and addresses middle-truncate; copy actions and
- * tooltips keep the full value. Pass fullAddresses where the surface
- * has room for the complete 42-character address.
- */
-export function formatDecodedValue(
-  value: unknown,
-  options?: { fullAddresses?: boolean },
-): string {
-  if (value === null || value === undefined) return '';
-
-  // Empty string should display as "" (with quotes) to indicate string type
-  if (value === '') return '""';
-
-  const str = String(value);
-
-  // Render objects more usefully than "[object Object]"
-  if (typeof value === 'object') {
-    return formatObjectMultiline(value as Record<string, unknown>);
-  }
-
-  // Try BigInt parsing (handles comma-separated integers)
-  const big = tryParseBigInt(str);
-  if (big !== null) {
-    return formatCompactNumber(big) ?? formatBigNumber(big);
-  }
-
-  // If it's a number string, format with commas
-  if (/^-?\d+(\.\d+)?$/.test(str)) {
-    return formatBigNumber(str);
-  }
-
-  // If it's an address, middle-truncate for display
-  if (/^0x[a-fA-F0-9]{40}$/.test(str)) {
-    return options?.fullAddresses ? str : truncateAddress(str);
-  }
-
-  return str;
-}
-// Render object fields as multi-line type name + value when both are available
-function formatObjectMultiline(value: Record<string, unknown>): string {
-  return Object.entries(value)
-    .map(([k, v]) => {
-      // Try to infer simple type label for display
-      let typeLabel = '';
-      if (typeof v === 'string') {
-        typeLabel = v.startsWith('0x') ? 'address' : 'string';
-      } else if (typeof v === 'number' || typeof v === 'bigint') {
-        typeLabel = 'uint256';
-      } else if (typeof v === 'boolean') {
-        typeLabel = 'bool';
-      }
-      const renderedVal = typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v);
-      return `${typeLabel ? typeLabel + ' ' : ''}${k} = ${renderedVal}`;
-    })
-    .join('\n');
-}
-
-export function getCopyValue(decoded: unknown, encoded: string): string {
-  const isSci = (s: string) => /^-?\d+(?:\.\d+)?e[+-]?\d+$/i.test(s);
-  // Prefer decoded when it is trustworthy; otherwise fall back to encoded.
-  try {
-    if (decoded === null || decoded === undefined) return encoded;
-    if (typeof decoded === 'bigint') return decoded.toString();
-    if (typeof decoded === 'number') {
-      if (!Number.isFinite(decoded)) return encoded;
-      // For potentially large ints, derive from encoded if it looks like a full 32-byte hex
-      if (Math.abs(decoded) >= 1e15 && /^0x[0-9a-fA-F]{64}$/.test(encoded)) {
-        return BigInt(encoded).toString();
-      }
-      return decoded.toString();
-    }
-    if (typeof decoded === 'boolean') return decoded.toString();
-    if (typeof decoded === 'string') {
-      const cleaned = decoded.replace(/,/g, '');
-      if (/^-?\d+$/.test(cleaned)) return cleaned;
-      if (isSci(cleaned) && /^0x[0-9a-fA-F]+$/.test(encoded)) {
-        try {
-          return BigInt(encoded).toString();
-        } catch {
-          return cleaned;
-        }
-      }
-      return decoded;
-    }
-    if (typeof decoded === 'object') {
-      return JSON.stringify(decoded);
-    }
-  } catch {
-    // ignore and fall through
-  }
-  return encoded;
-}
-
-export function getTooltipValue(decoded: unknown, encoded: string): string {
-  const fullValue = getCopyValue(decoded, encoded);
-  const cleaned = fullValue.replace(/,/g, '');
-  return /^-?\d+$/.test(cleaned) ? formatBigNumber(cleaned) : fullValue;
 }

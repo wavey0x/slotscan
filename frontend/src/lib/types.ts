@@ -139,7 +139,7 @@ export interface StorageQueryResponse {
   items: StorageQueryValueItem[];
 }
 
-export interface StorageQueryValueItem {
+interface StorageQueryValueItem {
   path: string;
   relative_path: string;
   type_id: string;
@@ -289,7 +289,7 @@ interface StructMemberResponse {
   size: number;  // Size in bytes
 }
 
-export interface StructDefinitionResponse {
+interface StructDefinitionResponse {
   // Full struct definition with all members
   name: string;  // Struct type name (e.g., "RewardData")
   members: StructMemberResponse[];

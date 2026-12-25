@@ -1,8 +1,13 @@
 import type { Metadata } from 'next';
-import { JetBrains_Mono } from 'next/font/google';
+import { Geist, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { Providers } from './providers';
 import { Header } from '@/components/layout/Header';
+
+const sans = Geist({
+  subsets: ['latin'],
+  variable: '--font-sans',
+});
 
 const mono = JetBrains_Mono({
   subsets: ['latin'],
@@ -43,11 +48,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className={`${sans.variable} ${mono.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body className={`${mono.variable} font-mono`}>
+      <body>
         <Providers>
           <Header />
           <main>{children}</main>
