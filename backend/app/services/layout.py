@@ -795,7 +795,7 @@ class LayoutParser:
             elif encoding == "dynamic_array":
                 storage_type.element_type = type_def.get("base")
 
-            elif "array" in type_id.lower():
+            elif type_id.startswith("t_array"):
                 storage_type.element_type = type_def.get("base")
                 storage_type.array_length = self._parse_array_length(type_id)
 
@@ -814,7 +814,7 @@ class LayoutParser:
             return "mapping"
         elif encoding == "dynamic_array":
             return "array"
-        elif "array" in type_id.lower():
+        elif type_id.startswith("t_array"):
             return "array"
         elif type_id.startswith("t_struct"):
             return "struct"

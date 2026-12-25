@@ -131,14 +131,12 @@ async def get_contract_resolver(
 async def get_storage_view_service(
     web3_provider: Web3Provider = Depends(get_web3_provider),
     resolver: ContractResolver = Depends(get_contract_resolver),
-    layout_parser: LayoutParser = Depends(get_layout_parser),
     settings: Settings = Depends(get_settings),
     decoder: TypeDecoder = Depends(get_decoder),
 ) -> StorageViewService:
     return StorageViewService(
         web3_provider=web3_provider,
         resolver=resolver,
-        layout_parser=layout_parser,
         settings=settings,
         decoder=decoder,
     )

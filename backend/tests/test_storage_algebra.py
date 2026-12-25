@@ -1639,5 +1639,51 @@ class PackedArrayLayoutTests(unittest.TestCase):
         self.assertTrue(all(change.variable_path is None for change in changes))
 
 
+class SolidityArrayTests(unittest.TestCase):
+    def test_source_array_elements_never_straddle_a_word(self):
+        parser = NamespaceStorageParser()
+        for type_name, slots in (
+            ("address[3]", 3),
+            ("uint96[5]", 3),
+            ("uint8[33]", 2),
+            ("uint256[4]", 4),
+        ):
+            with self.subTest(type_name=type_name):
+                self.assertEqual(
+                    parser._get_complex_type_slots(type_name, {}, {}), slots
+                )
+                types = {}
+                type_id = parser._ensure_source_type(type_name, types, {})
+                self.assertEqual(types[type_id].num_bytes, slots * 32)
+
+    def test_a_type_merely_named_array_is_not_an_array(self):
+        parser = LayoutParser()
+        types = parser._parse_types(
+            {
+                "t_struct(ArrayInfo)5_storage": {
+                    "encoding": "inplace",
+                    "label": "struct ArrayInfo",
+                    "numberOfBytes": "32",
+                    "members": [
+                        {
+                            "label": "size",
+                            "slot": "0",
+                            "offset": 0,
+                            "type": "t_uint256",
+                        }
+                    ],
+                },
+                "t_uint256": {
+                    "encoding": "inplace",
+                    "label": "uint256",
+                    "numberOfBytes": "32",
+                },
+            }
+        )
+        info = types["t_struct(ArrayInfo)5_storage"]
+        self.assertEqual(info.kind, "struct")
+        self.assertEqual([member.name for member in info.members], ["size"])
+
+
 if __name__ == "__main__":
     unittest.main()

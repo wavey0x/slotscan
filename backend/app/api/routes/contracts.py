@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from web3 import Web3
 
 from app.api.dependencies import get_storage_view_service
+from app.api.errors import api_error
 from app.models.api import StorageViewResponse
-from app.models.errors import NotAContractError
 from app.services.storage_view import StorageViewService
 
 router = APIRouter(prefix="/api/slotscan/contracts", tags=["contracts"])
@@ -36,18 +36,5 @@ async def get_storage_view(
         ) from exc
     try:
         return await service.get_view(chain_id, checksum_address, block)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail={"error": str(exc), "code": "INVALID_BLOCK"},
-        ) from exc
-    except NotAContractError as exc:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": str(exc), "code": "NOT_CONTRACT"},
-        ) from exc
     except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail={"error": str(exc), "code": "RPC_ERROR"},
-        ) from exc
+        raise api_error(exc) from exc

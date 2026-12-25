@@ -1,6 +1,8 @@
 import copy
 import unittest
 
+from web3.exceptions import TransactionNotFound
+
 from app.config import Settings
 from app.models.errors import RPCError, TraceNotAvailableError, TransactionNotFoundError
 from app.services.tracer.rpc_client import (
@@ -317,6 +319,16 @@ class NativeTraceRPCClientTests(unittest.IsolatedAsyncioTestCase):
                 _Provider(exception=RuntimeError(secret))
             ).get_receipt(1, TX_HASH)
         self.assertNotIn("secret", str(raised.exception))
+
+    async def test_only_the_node_can_say_a_transaction_is_missing(self):
+        with self.assertRaises(TransactionNotFoundError):
+            await TraceRPCClient(
+                _Provider(exception=TransactionNotFound("not found"))
+            ).get_receipt(1, TX_HASH)
+        with self.assertRaises(RPCError):
+            await TraceRPCClient(
+                _Provider(exception=RPCError("eth_x", "404 Not Found"))
+            ).get_receipt(1, TX_HASH)
 
     async def test_unavailable_and_not_found_errors_have_stable_domain_types(self):
         with self.assertRaises(TraceNotAvailableError):

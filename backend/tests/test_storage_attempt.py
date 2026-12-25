@@ -1,6 +1,18 @@
 import unittest
 
+from web3.exceptions import (
+    BlockNotFound,
+    ContractLogicError,
+    Web3RPCError,
+)
+
 from app.config import Settings
+from app.models.errors import (
+    ExecutionFailedError,
+    InvalidBlockError,
+    RPCError,
+    UnsupportedChainError,
+)
 from app.services.web3_provider import BlockRef, StorageAttempt, Web3Provider
 
 
@@ -155,7 +167,7 @@ class StorageAttemptTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(block=block):
                 web3 = _FakeWeb3()
                 provider._instances[1] = web3
-                with self.assertRaises(RuntimeError):
+                with self.assertRaises(RPCError):
                     await provider.get_storage_values(1, ADDRESS, [0], block)
                 self.assertEqual(web3.provider.calls, [])
 
@@ -199,7 +211,7 @@ class StorageAttemptTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(response=response):
                 web3 = _FakeWeb3()
                 web3.provider.response_override = response
-                with self.assertRaises(RuntimeError):
+                with self.assertRaises(RPCError):
                     await self.make_attempt(web3).get_storage_values(
                         1,
                         ADDRESS,
@@ -215,12 +227,48 @@ class StorageAttemptTests(unittest.IsolatedAsyncioTestCase):
         attempt = await provider.create_exact_storage_attempt(1, 123, BLOCK_HASH)
 
         self.assertIs(attempt.web3, web3)
-        with self.assertRaisesRegex(ValueError, "same block"):
+        with self.assertRaisesRegex(InvalidBlockError, "same block"):
             await provider.create_exact_storage_attempt(
                 1,
                 123,
                 "0x" + "cd" * 32,
             )
+
+    async def test_failures_are_typed_and_never_quote_the_endpoint(self):
+        secret = "https://rpc.example/v1/secret-key"
+        cases = (
+            (ConnectionError(f"Cannot connect to {secret}"), RPCError),
+            (Web3RPCError(f"rate limited at {secret}"), RPCError),
+            (ContractLogicError("execution reverted"), ExecutionFailedError),
+            (Web3RPCError("EVM error: InvalidFEOpcode"), ExecutionFailedError),
+        )
+        for failure, expected in cases:
+            with self.subTest(failure=failure):
+
+                async def call(*_args, **_kwargs):
+                    raise failure
+
+                web3 = _FakeWeb3()
+                web3.eth.call = call
+                provider = Web3Provider(Settings())
+                provider._instances[1] = web3
+                for reader in (provider, self.make_attempt(web3)):
+                    with self.assertRaises(expected) as raised:
+                        await reader.eth_call(1, {"to": ADDRESS}, 123)
+                    self.assertNotIn("secret-key", str(raised.exception))
+
+    async def test_missing_blocks_and_chains_are_client_errors(self):
+        async def missing(_selector):
+            raise BlockNotFound("Block with id: '0x1' not found.")
+
+        web3 = _FakeWeb3()
+        web3.eth.get_block = missing
+        provider = Web3Provider(Settings())
+        with self.assertRaises(UnsupportedChainError):
+            await provider.create_storage_attempt(987_654_321, "latest")
+        provider._instances[1] = web3
+        with self.assertRaisesRegex(InvalidBlockError, "Block 1 was not found"):
+            await provider.create_storage_attempt(1, 1)
 
     async def test_attempt_rejects_a_different_block_or_chain(self):
         attempt = self.make_attempt()

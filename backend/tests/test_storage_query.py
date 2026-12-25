@@ -9,6 +9,7 @@ from web3 import Web3
 from app.api.routes.storage import query_storage
 from app.config import Settings
 from app.models.api import StorageQueryRequest, StorageQueryResponse
+from app.models.errors import InvalidBlockError
 from app.models.domain import (
     ContractMetadata,
     StorageLayout,
@@ -432,7 +433,6 @@ def _service(layout, values):
     service = StorageViewService(
         web3_provider=object(),
         resolver=object(),
-        layout_parser=object(),
         settings=Settings(),
         decoder=TypeDecoder(),
     )
@@ -1055,14 +1055,13 @@ class StorageQueryTests(unittest.IsolatedAsyncioTestCase):
     async def test_mismatched_exact_block_is_a_client_error(self):
         provider = type("Provider", (), {})()
         provider.create_exact_storage_attempt = AsyncMock(
-            side_effect=ValueError(
+            side_effect=InvalidBlockError(
                 "Block number and hash do not describe the same block"
             )
         )
         service = StorageViewService(
             web3_provider=provider,
             resolver=object(),
-            layout_parser=object(),
             settings=Settings(),
             decoder=TypeDecoder(),
         )

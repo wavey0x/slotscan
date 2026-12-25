@@ -12,6 +12,7 @@ from app.models.domain import (
     StorageVariable,
     VerificationResult,
 )
+from app.models.errors import ExecutionFailedError, RPCError
 from app.services.namespace_storage import (
     NamespaceStorageParser,
     compute_erc7201_root,
@@ -780,6 +781,39 @@ class ProxyDetectionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(detected.proxy_type, "beacon")
         self.assertEqual(detected.implementation_address, implementation)
+
+    async def test_only_a_reverting_getter_rules_out_a_proxy(self):
+        beacon = Web3.to_checksum_address("0x" + "33" * 20)
+
+        class Provider:
+            failure = None
+
+            async def get_storage_values(self, chain_id, address, slots, block):
+                return _storage_values(
+                    slots,
+                    lambda slot: (
+                        bytes(12) + bytes.fromhex(beacon[2:])
+                        if slot == EIP1967_BEACON_SLOT
+                        else bytes(32)
+                    ),
+                )
+
+            async def get_code(self, chain_id, address, block):
+                return b"\x60\x00"
+
+            async def eth_call(self, chain_id, transaction, block):
+                raise self.failure
+
+        provider = Provider()
+        provider.failure = ExecutionFailedError("execution reverted")
+        resolver = _make_resolver(provider)
+        self.assertIsNone(
+            await resolver.detect_proxy(1, ADDRESS, block=123, bytecode=b"\xf4")
+        )
+
+        provider.failure = RPCError("eth_call", "timed out")
+        with self.assertRaises(RPCError):
+            await resolver.detect_proxy(1, ADDRESS, block=123, bytecode=b"\xf4")
 
     async def test_legacy_standard_slots_resolve_only_deployed_targets(self):
         implementation = Web3.to_checksum_address("0x" + "22" * 20)

@@ -15,7 +15,7 @@ from app.models.domain import (
     StorageType,
     StorageVariable,
 )
-from app.models.errors import NotAContractError
+from app.models.errors import NotAContractError, RPCError
 from app.services.compiled_layout import compile_layout
 from app.services.layout import LayoutParser
 from app.services.layout_compatibility.compare import LayoutComparator
@@ -1373,7 +1373,7 @@ class ComparisonRouteValidationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_upstream_failure_is_http_502(self):
         service = AsyncMock()
-        service.compare.side_effect = RuntimeError("provider unavailable")
+        service.compare.side_effect = RPCError("eth_getCode", "provider unavailable")
 
         with self.assertRaises(HTTPException) as caught:
             await self.call(service=service)
@@ -1382,8 +1382,8 @@ class ComparisonRouteValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             caught.exception.detail,
             {
-                "error": "Upstream service unavailable",
-                "code": "UPSTREAM_FAILURE",
+                "error": "Upstream RPC request failed",
+                "code": "RPC_ERROR",
             },
         )
         self.assertNotIn(

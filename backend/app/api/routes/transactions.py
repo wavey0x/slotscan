@@ -1,13 +1,16 @@
 """Transaction API routes."""
 
+from collections.abc import Iterable
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from web3 import Web3
 
 from app.api.dependencies import (
     get_transaction_history_service,
     get_transaction_response_cache,
 )
+from app.api.errors import api_error
 from app.api.slot_responses import group_changes_by_slot
 from app.models.api import (
     ContractHistoryCountsResponse,
@@ -19,11 +22,7 @@ from app.models.api import (
     TransactionStorageHistoryResponse,
     TransactionSummaryResponse,
 )
-from app.models.errors import (
-    RPCError,
-    TraceNotAvailableError,
-    TransactionNotFoundError,
-)
+from app.models.errors import TraceNotAvailableError
 from app.services.transaction_receipt import ReceiptIdentity
 from app.services.transaction_history import TransactionHistoryService
 from app.services.transaction_response_cache import (
@@ -32,6 +31,21 @@ from app.services.transaction_response_cache import (
 )
 
 router = APIRouter(prefix="/api/slotscan/tx", tags=["transactions"])
+
+
+def _implementation_addresses(
+    storage_address: str,
+    implementation: str | None,
+    code_addresses: Iterable[str],
+) -> list[str]:
+    """List each other contract whose code wrote here, once."""
+    owner = Web3.to_checksum_address(storage_address)
+    candidates = ([implementation] if implementation else []) + list(code_addresses)
+    return [
+        address
+        for address in dict.fromkeys(map(Web3.to_checksum_address, candidates))
+        if address != owner
+    ]
 
 
 def _history_counts(slots: list[SlotChangeResponse]) -> ContractHistoryCountsResponse:
@@ -117,11 +131,6 @@ async def _build_transaction_storage_history(
             tx_hash,
             receipt=receipt,
         )
-    except TransactionNotFoundError:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": "Transaction not found", "code": "TX_NOT_FOUND"},
-        )
     except TraceNotAvailableError as exc:
         degraded_reason = (
             "trace_limit"
@@ -137,11 +146,8 @@ async def _build_transaction_storage_history(
             receipt=receipt,
             degraded_reason=degraded_reason,
         )
-    except RPCError:
-        raise HTTPException(
-            status_code=502,
-            detail={"error": "Upstream RPC request failed", "code": "RPC_ERROR"},
-        )
+    except Exception as exc:
+        raise api_error(exc) from exc
 
     artifact = analysis.artifact
     journal = analysis.journal
@@ -163,14 +169,6 @@ async def _build_transaction_storage_history(
             for event in slot.changes
             if event.step is not None
         ]
-        implementations = []
-        if metadata and metadata.implementation_address:
-            implementations.append(metadata.implementation_address)
-        implementations.extend(
-            address
-            for address in projection.code_addresses
-            if address.lower() != projection.storage_address.lower()
-        )
         contract_responses.append(
             ContractHistoryResponse(
                 storage_address=projection.storage_address,
@@ -183,7 +181,11 @@ async def _build_transaction_storage_history(
                 layout_source_address=(
                     metadata.layout_source_address if metadata else None
                 ),
-                implementation_addresses=list(dict.fromkeys(implementations)),
+                implementation_addresses=_implementation_addresses(
+                    projection.storage_address,
+                    metadata.implementation_address if metadata else None,
+                    projection.code_addresses,
+                ),
                 code_addresses=list(projection.code_addresses),
                 first_write_step=min(steps) if steps else None,
                 last_write_step=max(steps) if steps else None,
@@ -364,16 +366,8 @@ async def get_transaction_storage_history(
             tx_hash,
         )
         receipt_identity = ReceiptIdentity.from_receipt(receipt)
-    except TransactionNotFoundError:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": "Transaction not found", "code": "TX_NOT_FOUND"},
-        )
-    except RPCError:
-        raise HTTPException(
-            status_code=502,
-            detail={"error": "Upstream RPC request failed", "code": "RPC_ERROR"},
-        )
+    except Exception as exc:
+        raise api_error(exc) from exc
 
     key = TransactionResponseKey(
         chain_id=chain_id,

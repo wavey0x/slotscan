@@ -634,7 +634,6 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
         storage_view = StorageViewService(
             web3_provider=provider,
             resolver=base_resolver,
-            layout_parser=base_resolver.layout_parser,
             settings=Settings(),
             decoder=TypeDecoder(),
         )

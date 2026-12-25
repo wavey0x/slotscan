@@ -7,10 +7,22 @@ import re
 from typing import Any
 
 from web3 import AsyncWeb3, AsyncHTTPProvider, Web3
+from web3.exceptions import (
+    BlockNotFound,
+    ContractLogicError,
+    TransactionNotFound,
+    Web3RPCError,
+)
 from web3.middleware import ExtraDataToPOAMiddleware
 
 from app.config import Settings
-from app.models.errors import RPCError
+from app.models.errors import (
+    ExecutionFailedError,
+    InvalidBlockError,
+    RPCError,
+    SlotScanError,
+    UnsupportedChainError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +30,22 @@ RETH_STORAGE_VALUES_LIMIT = 1024
 STORAGE_BLOCK_TAGS = frozenset(
     {"earliest", "finalized", "latest", "pending", "safe"}
 )
+_ENDPOINT = re.compile(r"\b(?:https?|wss?)://[^\s'\")]+", re.IGNORECASE)
+_EXECUTION_FAILURE = re.compile(
+    r"revert|evm error|out of gas|opcode|invalid jump|stack (?:under|over)flow",
+    re.IGNORECASE,
+)
+
+
+def _provider_failure(operation: str, exc: Exception) -> SlotScanError:
+    """Describe a failed request without quoting the endpoint's credentials."""
+    detail = _ENDPOINT.sub("<endpoint>", str(exc)) or type(exc).__name__
+    if isinstance(exc, ContractLogicError) or (
+        isinstance(exc, Web3RPCError) and _EXECUTION_FAILURE.search(detail)
+    ):
+        return ExecutionFailedError(f"{operation}: {detail}")
+    logger.warning("%s failed on RPC endpoint: %s", operation, detail)
+    return RPCError(operation, detail)
 
 
 def _storage_block_parameter(block: int | str | dict[str, Any]) -> str | dict[str, Any]:
@@ -224,10 +252,10 @@ class StorageAttempt:
                 awaitable,
                 timeout=self.timeout_seconds,
             )
+        except SlotScanError:
+            raise
         except Exception as exc:
-            raise RuntimeError(
-                f"{operation} failed on the configured RPC endpoint: {exc}"
-            ) from exc
+            raise _provider_failure(operation, exc) from exc
 
     async def get_code(self, chain_id: int, address: str, block: int | str):
         self._validate_chain(chain_id)
@@ -296,7 +324,7 @@ class Web3Provider:
         if chain_id not in self._instances:
             rpc_url = self.settings.rpc_urls.get(chain_id)
             if not rpc_url:
-                raise ValueError(f"No RPC URL configured for chain {chain_id}")
+                raise UnsupportedChainError(chain_id)
 
             provider = AsyncHTTPProvider(
                 rpc_url,
@@ -330,25 +358,27 @@ class Web3Provider:
                 try:
                     block_selector = int(normalized, 0)
                 except ValueError as exc:
-                    raise ValueError(f"Invalid block selector: {selector}") from exc
+                    raise InvalidBlockError(
+                        f"Invalid block selector: {selector}"
+                    ) from exc
         if isinstance(block_selector, int) and block_selector < 0:
-            raise ValueError("Block selector cannot be negative")
+            raise InvalidBlockError("Block selector cannot be negative")
         try:
             block = await asyncio.wait_for(
                 web3.eth.get_block(block_selector),
                 timeout=self.settings.request_timeout_seconds,
             )
+        except BlockNotFound as exc:
+            raise InvalidBlockError(f"Block {selector} was not found") from exc
         except Exception as exc:
-            raise RuntimeError(
-                f"eth_getBlockByNumber failed on the configured RPC endpoint: {exc}"
-            ) from exc
+            raise _provider_failure("eth_getBlockByNumber", exc) from exc
         number = block.get("number")
         block_hash = block.get("hash")
         if number is None or block_hash is None:
-            raise RuntimeError("RPC returned an incomplete block identity")
+            raise RPCError("eth_getBlockByNumber", "incomplete block identity")
         hash_hex = Web3.to_hex(block_hash).lower()
         if len(bytes.fromhex(hash_hex[2:])) != 32:
-            raise RuntimeError("RPC returned an invalid block hash")
+            raise RPCError("eth_getBlockByNumber", "invalid block hash")
         return StorageAttempt(
             web3=web3,
             block_ref=BlockRef(
@@ -370,9 +400,11 @@ class Web3Provider:
         try:
             normalized_hash = Web3.to_hex(hexstr=block_hash).lower()
         except Exception as exc:
-            raise ValueError("Invalid block hash") from exc
+            raise InvalidBlockError("Invalid block hash") from exc
         if attempt.block_ref.hash != normalized_hash:
-            raise ValueError("Block number and hash do not describe the same block")
+            raise InvalidBlockError(
+                "Block number and hash do not describe the same block"
+            )
         return attempt
 
     async def _call(self, chain_id: int, operation: str, call):
@@ -382,9 +414,10 @@ class Web3Provider:
                 call(web3),
                 timeout=self.settings.request_timeout_seconds,
             )
+        except (SlotScanError, TransactionNotFound):
+            raise
         except Exception as exc:
-            logger.warning("%s failed on RPC endpoint: %s", operation, exc)
-            raise RuntimeError(f"{operation} failed on RPC endpoint: {exc}") from exc
+            raise _provider_failure(operation, exc) from exc
 
     async def make_request(self, chain_id: int, method: str, params: list) -> dict:
         return await self._call(

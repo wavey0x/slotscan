@@ -44,6 +44,15 @@ from app.utils.vyper import (
 logger = logging.getLogger(__name__)
 
 
+def _packed_array_slots(length: int, element_size: int) -> int:
+    """Return the words a Solidity array of small elements occupies.
+
+    An element never crosses a word, so ``address[3]`` takes three words even
+    though its bytes would fit in two.
+    """
+    return ceil(length / (32 // element_size))
+
+
 @dataclass
 class NamespaceInfo:
     """Information about a detected namespace storage pattern."""
@@ -743,7 +752,7 @@ class NamespaceStorageParser:
                 slot_count = length * element_slots
             else:
                 element_size = self._get_type_size(element_name, sources)
-                slot_count = (length * element_size + 31) // 32
+                slot_count = _packed_array_slots(length, element_size)
             cache[type_str] = max(1, slot_count)
             return cache[type_str]
 
@@ -944,7 +953,9 @@ class NamespaceStorageParser:
             if array_length is None:
                 num_bytes = 32
             elif element_type.num_bytes and element_type.num_bytes < 32:
-                num_bytes = ((element_type.num_bytes * array_length + 31) // 32) * 32
+                num_bytes = 32 * _packed_array_slots(
+                    array_length, element_type.num_bytes
+                )
             else:
                 element_slots = max(1, (element_type.num_bytes or 32) // 32)
                 num_bytes = 32 * element_slots * array_length

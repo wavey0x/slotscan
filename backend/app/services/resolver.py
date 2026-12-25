@@ -17,7 +17,7 @@ from app.models.domain import (
     StorageLayout,
     VerificationResult,
 )
-from app.models.errors import NotAContractError, RPCError
+from app.models.errors import ExecutionFailedError, NotAContractError, RPCError
 from app.repositories.compiler_artifacts import CompilerArtifactRepository
 from app.repositories.contracts import ContractRepository
 from app.repositories.source_cache import SourceCacheRepository
@@ -948,10 +948,7 @@ class ContractResolver:
         block: Optional[int],
     ) -> bytes:
         block_id = block if block is not None else "latest"
-        try:
-            code = await self.web3_provider.get_code(chain_id, address, block_id)
-        except Exception as exc:
-            raise RPCError("eth_getCode", str(exc)) from exc
+        code = await self.web3_provider.get_code(chain_id, address, block_id)
         raw = bytes(code)
         return b"" if raw in {b"", b"0x"} else raw
 
@@ -1033,22 +1030,19 @@ class ContractResolver:
             evidence_slots,
             block_id,
         )
-        try:
-            if safe_candidate:
-                storage_values, safe_getter_implementation = await asyncio.gather(
-                    storage_read,
-                    self._call_address_getter(
-                        chain_id,
-                        proxy_address,
-                        GNOSIS_SAFE_MASTER_COPY_SELECTOR,
-                        block_id,
-                    ),
-                )
-            else:
-                storage_values = await storage_read
-                safe_getter_implementation = None
-        except Exception as exc:
-            raise RPCError("eth_getStorageValues", str(exc)) from exc
+        if safe_candidate:
+            storage_values, safe_getter_implementation = await asyncio.gather(
+                storage_read,
+                self._call_address_getter(
+                    chain_id,
+                    proxy_address,
+                    GNOSIS_SAFE_MASTER_COPY_SELECTOR,
+                    block_id,
+                ),
+            )
+        else:
+            storage_values = await storage_read
+            safe_getter_implementation = None
 
         try:
             slot_values = {
@@ -1095,15 +1089,12 @@ class ContractResolver:
             beacon_address,
             block,
         ):
-            try:
-                result = await self.web3_provider.eth_call(
-                    chain_id,
-                    {"to": beacon_address, "data": BEACON_IMPL_SELECTOR},
-                    block_id,
-                )
-            except Exception as exc:
-                raise RPCError("eth_call", str(exc)) from exc
-            implementation = self._extract_address(bytes(result))
+            implementation = await self._call_address_getter(
+                chain_id,
+                beacon_address,
+                BEACON_IMPL_SELECTOR,
+                block_id,
+            )
             if implementation and await self._is_valid_proxy_target(
                 chain_id,
                 proxy_address,
@@ -1222,9 +1213,8 @@ class ContractResolver:
                 {"to": address, "data": selector},
                 block_id,
             )
-        except Exception as exc:
-            logger.info("Proxy getter %s failed for %s: %s", selector, address, exc)
-            return None
+        except ExecutionFailedError:
+            return None  # An RPC failure is no evidence, so it propagates.
         return self._extract_address(bytes(result))
 
     async def _call_uint256_getter(
@@ -1242,9 +1232,8 @@ class ContractResolver:
                     block_id,
                 )
             )
-        except Exception as exc:
-            logger.info("Proxy getter %s failed for %s: %s", selector, address, exc)
-            return None
+        except ExecutionFailedError:
+            return None  # An RPC failure is no evidence, so it propagates.
         return int.from_bytes(result, "big") if len(result) == 32 else None
 
     def _extract_address(self, slot_value: bytes) -> Optional[str]:

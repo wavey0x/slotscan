@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from web3 import Web3
 
 from app.api.dependencies import get_layout_comparison_service
+from app.api.errors import api_error
 from app.models.api import LayoutComparisonResponse
 from app.services.layout_compatibility.service import LayoutComparisonService
 
@@ -129,16 +130,5 @@ async def get_layout_comparison(
             to_block_hash=to_block_hash,
         )
         return report.to_wire()
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail={"error": str(exc), "code": "INVALID_BLOCK"},
-        ) from exc
     except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail={
-                "error": "Upstream service unavailable",
-                "code": "UPSTREAM_FAILURE",
-            },
-        ) from exc
+        raise api_error(exc) from exc

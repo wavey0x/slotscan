@@ -9,7 +9,8 @@ from typing import Any
 from web3 import Web3
 
 from app.config import Settings
-from app.models.domain import ContractMetadata, StorageLayout
+from app.models.domain import ContractMetadata
+from app.models.errors import InvalidBlockError
 from app.services.compiled_layout import (
     CompiledLayout,
     CompiledType,
@@ -17,7 +18,6 @@ from app.services.compiled_layout import (
     compile_layout,
 )
 from app.services.decoder import TypeDecoder
-from app.services.layout import LayoutParser
 from app.services.resolver import ContractResolver
 from app.services.storage import (
     StorageReader,
@@ -118,13 +118,11 @@ class StorageViewService:
         self,
         web3_provider: Web3Provider,
         resolver: ContractResolver,
-        layout_parser: LayoutParser,
         settings: Settings,
         decoder: TypeDecoder,
     ):
         self.web3_provider = web3_provider
         self.resolver = resolver
-        self.layout_parser = layout_parser
         self.settings = settings
         self.decoder = decoder
 
@@ -138,50 +136,6 @@ class StorageViewService:
             layout_parser=self.resolver.layout_parser,
             compiler_artifact_repo=self.resolver.compiler_artifact_repo,
             use_binding_cache=False,
-        )
-
-    async def _resolve_source_layout(
-        self,
-        metadata: ContractMetadata,
-    ) -> StorageLayout | None:
-        layout = metadata.storage_layout
-        if isinstance(layout, dict):
-            try:
-                return StorageLayout.from_dict(layout)
-            except Exception:
-                return None
-        if isinstance(layout, StorageLayout):
-            return layout
-        if not (
-            metadata.is_verified
-            and metadata.sources
-            and metadata.name
-            and metadata.compiler_version
-        ):
-            return None
-
-        target = metadata.compilation_target or {}
-        entry_source = next(iter(target)) if len(target) == 1 else None
-        if any(filename.endswith(".vy") for filename in metadata.sources):
-            return await self.layout_parser.parse_vyper(
-                contract_name=metadata.name,
-                sources=metadata.sources,
-                compiler_version=metadata.compiler_version,
-                entry_source=entry_source,
-                compiler_artifact_repo=self.resolver.compiler_artifact_repo,
-            )
-
-        contract_fqname = None
-        if entry_source:
-            contract_fqname = f"{entry_source}:{target[entry_source]}"
-        return await self.layout_parser.parse(
-            contract_name=metadata.name,
-            sources=metadata.sources,
-            compiler_version=metadata.compiler_version,
-            compiler_settings=metadata.compiler_settings,
-            metadata_settings=metadata.compiler_settings,
-            contract_fqname=contract_fqname,
-            compiler_artifact_repo=self.resolver.compiler_artifact_repo,
         )
 
     async def prepare(
@@ -206,7 +160,7 @@ class StorageViewService:
                 number,
                 block_hash,
             )
-        except ValueError as exc:
+        except InvalidBlockError as exc:
             raise StorageQueryError("INVALID_BLOCK_REF", str(exc)) from exc
         return await self.prepare_on_attempt(attempt, address)
 
@@ -221,7 +175,7 @@ class StorageViewService:
             address,
             block_number=attempt.block_ref.number,
         )
-        source_layout = await self._resolve_source_layout(metadata)
+        source_layout = metadata.storage_layout
         if source_layout is None:
             return StorageContext(
                 attempt=attempt,
