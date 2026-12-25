@@ -9,64 +9,46 @@ import type {
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/slotscan';
 
-const API_TIMEOUT_MS = 120000; // 120s hard timeout to fail gracefully in UI
+const API_TIMEOUT_MS = 120_000;
 
-// Custom error class that preserves API error details
+/** An API failure with the code the server sent, and its HTTP status if any. */
 export class APIError extends Error {
-  code: string;
-  details?: Record<string, unknown>;
-
-  constructor(message: string, code: string, details?: Record<string, unknown>) {
+  constructor(message: string, readonly code: string, readonly status?: number) {
     super(message);
     this.name = 'APIError';
-    this.code = code;
-    this.details = details;
   }
 }
 
-async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
-  const timeoutController = new AbortController();
-  const mergedController = new AbortController();
-  const timer = setTimeout(() => timeoutController.abort(), API_TIMEOUT_MS);
-
-  // Merge external + timeout signals into mergedController
-  const forwardAbort = (signal: AbortSignal) => {
-    signal.addEventListener('abort', () => mergedController.abort(), { once: true });
-  };
-  forwardAbort(timeoutController.signal);
-  if (init?.signal) forwardAbort(init.signal);
-
-  try {
-    return await fetch(url, { ...init, signal: mergedController.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+/** Asking again can help only when the request never got a real answer. */
+export function isTransientError(error: unknown): boolean {
+  return error instanceof APIError
+    && (error.code === 'NETWORK_ERROR' || (error.status ?? 0) >= 500);
 }
 
 async function fetchAPI<T>(url: string, init?: RequestInit): Promise<T> {
+  // The signal also covers reading the body, which can be several megabytes.
+  const signal = AbortSignal.timeout(API_TIMEOUT_MS);
   try {
-    const res = await fetchWithTimeout(url, init);
+    const res = await fetch(url, { ...init, signal });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({ error: 'Request failed', code: 'UNKNOWN' }));
+      const body = await res.json().catch(() => ({}));
       // FastAPI wraps error details in { detail: {...} }
       const error = body.detail || body;
       throw new APIError(
         error.error || error.message || 'Request failed',
         error.code || 'UNKNOWN',
-        error
+        res.status,
       );
     }
-    return res.json();
+    return await res.json();
   } catch (err: unknown) {
-    if (err instanceof APIError) {
-      throw err;
-    }
-    const isAbort = (err as Error)?.name === 'AbortError';
-    if (isAbort) {
-      throw new APIError('Request timed out', 'TIMEOUT');
-    }
+    if (err instanceof APIError) throw err;
+    if (signal.aborted) throw new APIError('Request timed out', 'TIMEOUT');
     if (err instanceof TypeError) {
       throw new APIError('Unable to reach the SlotScan API', 'NETWORK_ERROR');
+    }
+    if (err instanceof SyntaxError) {
+      throw new APIError('The SlotScan API sent an unreadable response', 'INVALID_RESPONSE');
     }
     throw err;
   }
