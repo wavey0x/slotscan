@@ -44,10 +44,23 @@ _SCALAR_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Each version has recorded getter reads in tests/fixtures/vyper_storage_reads.json.
 _FIXTURE_BACKED_VYPER_VERSIONS = {
     (0, 2, 4),
+    (0, 2, 7),
+    (0, 2, 8),
+    (0, 2, 11),
+    (0, 2, 12),
+    (0, 2, 15),
+    (0, 3, 0),
+    (0, 3, 1),
+    (0, 3, 3),
     (0, 3, 7),
+    (0, 3, 9),
     (0, 3, 10),
+    (0, 4, 0),
+    (0, 4, 1),
+    (0, 4, 2),
     (0, 4, 3),
 }
 

@@ -32,7 +32,7 @@ class VyperStoragePolicy:
     def slots_reserved(self, slots: int) -> int:
         """Return how far the compiler advances past a variable of this width.
 
-        Sequential allocators through 0.3.0 computed `ceil(size_in_bytes / 32)`
+        Sequential allocators through 0.3.7 computed `ceil(size_in_bytes / 32)`
         in floating point. Types wider than 2**53 slots, such as the
         `uint256[10**29]` histories in Curve gauges, therefore reserve a rounded
         span and every later variable sits at a slot integer math cannot reach.
@@ -40,7 +40,7 @@ class VyperStoragePolicy:
         if (
             self.storage_scheme == SEQUENTIAL_STORAGE
             and self.version is not None
-            and self.version <= (0, 3, 0)
+            and self.version <= (0, 3, 7)
         ):
             return math.ceil(slots * 32 / 32)
         return slots

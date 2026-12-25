@@ -26,6 +26,11 @@ from app.models.domain import (
     StorageType,
     StorageVariable,
 )
+from app.services.vyper_types import (
+    VyperTypeBuilder,
+    strip_vyper_comments,
+    unwrap_vyper_public,
+)
 from app.utils.vyper import (
     LEGACY_HASHED_STORAGE,
     LOCK_AFTER_GLOBALS,
@@ -1382,20 +1387,12 @@ class NamespaceStorageParser:
             language="Solidity",
         )
 
-    @staticmethod
-    def _unwrap_vyper_public(type_name: str) -> str:
-        normalized = type_name.strip()
-        if normalized.startswith("public(") and normalized.endswith(")"):
-            return normalized[7:-1].strip()
-        return normalized
-
     @classmethod
     def _vyper_storage_type(cls, raw_type: str) -> Optional[str]:
         """Return the allocated type, or ``None`` for code-only declarations."""
-        normalized = raw_type.strip()
-        while normalized.startswith("public(") and normalized.endswith(")"):
-            normalized = normalized[7:-1].strip()
-        if normalized.startswith(("constant(", "immutable(")):
+        declared, _, _ = raw_type.partition("=")
+        normalized = unwrap_vyper_public(declared)
+        if normalized.startswith(("constant(", "immutable(", "event(")):
             return None
         return normalized
 
@@ -1428,169 +1425,9 @@ class NamespaceStorageParser:
         )
         policy = vyper_storage_policy(compiler_version or vyper_version)
         legacy_hashed = policy.storage_scheme == LEGACY_HASHED_STORAGE
-        source = self._strip_comments(source)
-        source = re.sub(r"#[^\n]*", "", source)
-        integer_constants = {
-            match.group(1): int(match.group(2).replace("_", ""), 0)
-            for match in re.finditer(
-                r"^([A-Za-z_]\w*)\s*:\s*constant\([^\n)]+\)\s*=\s*"
-                r"(0[xX][0-9a-fA-F_]+|[0-9][0-9_]*)\s*$",
-                source,
-                flags=re.MULTILINE,
-            )
-        }
-        struct_fields: dict[str, list[tuple[str, str]]] = {}
+        source = strip_vyper_comments(self._strip_comments(source))
         lines = source.splitlines()
-        index = 0
-        while index < len(lines):
-            match = re.match(r"^struct\s+(\w+)\s*:\s*$", lines[index])
-            if not match:
-                index += 1
-                continue
-            fields: list[tuple[str, str]] = []
-            index += 1
-            while index < len(lines) and (not lines[index].strip() or lines[index][0].isspace()):
-                field_match = re.match(r"^\s+([A-Za-z_]\w*)\s*:\s*(.+?)\s*$", lines[index])
-                if field_match:
-                    fields.append((field_match.group(1), field_match.group(2)))
-                index += 1
-            struct_fields[match.group(1)] = fields
-
-        types: dict[str, StorageType] = {}
-
-        def split_generic(type_name: str) -> Optional[tuple[str, str, str]]:
-            for prefix in ("HashMap", "DynArray"):
-                if not type_name.startswith(prefix + "[") or not type_name.endswith("]"):
-                    continue
-                inner = type_name[len(prefix) + 1:-1]
-                depth = 0
-                for position, char in enumerate(inner):
-                    if char == "[":
-                        depth += 1
-                    elif char == "]":
-                        depth -= 1
-                    elif char == "," and depth == 0:
-                        return prefix, inner[:position].strip(), inner[position + 1:].strip()
-            return None
-
-        def ensure_type(raw_type: str) -> tuple[str, int]:
-            type_name = self._unwrap_vyper_public(raw_type)
-            if type_name in types:
-                type_info = types[type_name]
-                return type_name, max(1, (type_info.num_bytes or 32) // 32)
-            generic = split_generic(type_name)
-            if generic and generic[0] == "HashMap":
-                _, key_name, value_name = generic
-                key_id, _ = ensure_type(key_name)
-                value_id, _ = ensure_type(value_name)
-                types[type_name] = StorageType(
-                    id=type_name,
-                    label=type_name,
-                    kind="mapping",
-                    encoding="mapping",
-                    num_bytes=32,
-                    key_type=key_id,
-                    value_type=value_id,
-                )
-                return type_name, 1
-            if generic and generic[0] == "DynArray":
-                _, element_name, maximum = generic
-                element_id, element_slots = ensure_type(element_name)
-                maximum_value = integer_constants.get(maximum)
-                if maximum_value is None:
-                    maximum_value = int(maximum.replace("_", ""), 0)
-                slots = 1 + maximum_value * element_slots
-                types[type_name] = StorageType(
-                    id=type_name,
-                    label=type_name,
-                    kind="array",
-                    encoding="dynamic_array",
-                    num_bytes=slots * 32,
-                    element_type=element_id,
-                    array_length=maximum_value,
-                )
-                return type_name, slots
-            array_match = re.fullmatch(
-                r"(.+)\[([A-Za-z_]\w*|[0-9][0-9_]*)\]",
-                type_name,
-            )
-            if array_match and not type_name.startswith(("String[", "Bytes[")):
-                element_id, element_slots = ensure_type(array_match.group(1).strip())
-                length_token = array_match.group(2)
-                length = integer_constants.get(length_token)
-                if length is None:
-                    length = int(length_token.replace("_", ""), 0)
-                slots = length * element_slots
-                types[type_name] = StorageType(
-                    id=type_name,
-                    label=type_name,
-                    kind="array",
-                    encoding="inplace",
-                    num_bytes=slots * 32,
-                    element_type=element_id,
-                    array_length=length,
-                )
-                return type_name, slots
-            if type_name in struct_fields:
-                members: list[StorageVariable] = []
-                slot = 0
-                # Placeholder protects recursive source types.
-                types[type_name] = StorageType(
-                    id=type_name,
-                    label=f"struct {type_name}",
-                    kind="struct",
-                    encoding="inplace",
-                    num_bytes=32,
-                    members=[],
-                )
-                for field_name, field_type_name in struct_fields[type_name]:
-                    field_id, field_slots = ensure_type(field_type_name)
-                    members.append(StorageVariable(
-                        name=field_name,
-                        slot=(len(members) if legacy_hashed else slot),
-                        offset=0,
-                        size=field_slots * 32,
-                        type_id=field_id,
-                        label=self._unwrap_vyper_public(field_type_name),
-                        provenance="source_inference",
-                        confidence="inferred",
-                    ))
-                    slot += 1 if legacy_hashed else field_slots
-                types[type_name].members = members
-                types[type_name].num_bytes = max(1, slot) * 32
-                return type_name, max(1, slot)
-            bounded_match = re.fullmatch(r"(?:String|Bytes)\[(\d+)\]", type_name)
-            if bounded_match:
-                # Hashed-layout Vyper stores length at keccak(base) followed
-                # by payload words. Sequential 0.2.x uses two metadata words;
-                # 0.3.x and newer uses one.
-                metadata_slots = 1 if legacy_hashed else (
-                    2
-                    if policy.version is not None and policy.version < (0, 3, 0)
-                    else 1
-                )
-                slots = metadata_slots + (int(bounded_match.group(1)) + 31) // 32
-                types[type_name] = StorageType(
-                    id=type_name,
-                    label=type_name,
-                    kind="value",
-                    encoding="bytes",
-                    num_bytes=slots * 32,
-                )
-                return type_name, slots
-            primitive_sizes = {"address": 20, "bool": 1, "bytes32": 32}
-            integer_match = re.fullmatch(r"u?int(\d+)", type_name)
-            size = primitive_sizes.get(type_name, 32)
-            if integer_match:
-                size = int(integer_match.group(1)) // 8
-            types[type_name] = StorageType(
-                id=type_name,
-                label=type_name,
-                kind="value",
-                encoding="inplace",
-                num_bytes=size,
-            )
-            return type_name, 1
+        builder = VyperTypeBuilder([source], policy)
 
         variables: list[StorageVariable] = []
         lock_occurrences = re.findall(
@@ -1603,10 +1440,10 @@ class NamespaceStorageParser:
             if policy.lock_scheme == LOCK_FRONT_PER_FUNCTION
             else unique_locks
         )
-        lock_type_id, _ = ensure_type("uint256")
+        lock_type_id, _ = builder.add("uint256")
 
         declaration_pattern = re.compile(r"^([A-Za-z_]\w*)\s*:\s*(.+?)\s*$")
-        declarations: list[tuple[str, str, int, str]] = []
+        declarations: list[tuple[str, str, int]] = []
         for line in lines:
             if not line or line[0].isspace():
                 continue
@@ -1620,8 +1457,8 @@ class NamespaceStorageParser:
                 "implements", "exports", "initializes", "uses",
             }:
                 continue
-            type_id, slots = ensure_type(storage_type)
-            declarations.append((variable_name, type_id, slots, storage_type))
+            type_id, slots = builder.add(storage_type)
+            declarations.append((variable_name, type_id, slots))
 
         def add_lock(lock: str, slot: int) -> None:
             variables.append(StorageVariable(
@@ -1644,7 +1481,7 @@ class NamespaceStorageParser:
                 add_lock(lock, lock_slot)
 
         state_slot = len(locks) if front_locks else 0
-        for variable_name, type_id, slots, storage_type in declarations:
+        for variable_name, type_id, slots in declarations:
             allocated_slots = 1 if legacy_hashed else slots
             variables.append(StorageVariable(
                 name=variable_name,
@@ -1652,7 +1489,7 @@ class NamespaceStorageParser:
                 offset=0,
                 size=allocated_slots * 32,
                 type_id=type_id,
-                label=storage_type,
+                label=type_id,
                 provenance="source_inference",
                 confidence="inferred",
             ))
@@ -1673,7 +1510,7 @@ class NamespaceStorageParser:
         return StorageLayout(
             contract_name=contract_name,
             variables=variables,
-            types=types,
+            types=builder.types,
             language="Vyper",
             compiler_version=(
                 compiler_version

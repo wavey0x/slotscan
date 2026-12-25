@@ -1,5 +1,6 @@
 """Convert raw storage words to typed values."""
 
+from decimal import Context, Decimal
 from typing import Any
 
 from web3 import Web3
@@ -117,6 +118,11 @@ class TypeDecoder:
         if kind == "bytesN":
             return "0x" + data[:size].hex()
         label = (type_info.label or "").lower()
+        if label == "decimal":
+            # Vyper decimals are signed fixed point with ten decimal places. The
+            # default decimal context would round values beyond 28 digits.
+            scaled = int.from_bytes(data, "big", signed=True)
+            return format(Decimal(scaled).scaleb(-10, Context(prec=80)), "f")
         if (
             kind == "address"
             or type_info.kind == "contract"

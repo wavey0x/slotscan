@@ -78,7 +78,7 @@ class MappingRuleTests(unittest.TestCase):
             ),
             _layout(
                 language="Vyper",
-                compiler_version="0.3.9",
+                compiler_version="0.3.8",
                 storage_scheme="vyper_sequential",
             ),
             _layout(
