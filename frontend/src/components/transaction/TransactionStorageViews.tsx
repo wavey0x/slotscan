@@ -30,17 +30,11 @@ export interface TimelineEntry {
   ordinal: number;
 }
 
-function timelineStructMember(slot: SlotChangeResponse, changedFields: string[]) {
-  if (!slot.struct_definition) return null;
-
+function timelinePackedMember(slot: SlotChangeResponse, changedFields: string[]) {
   const packedFields = slot.packed_fields ?? [];
   if (packedFields.length === 1) return packedFields[0];
   if (changedFields.length !== 1) return null;
-
-  const changedField = changedFields[0];
-  return packedFields.find((field) => field.name === changedField)
-    ?? slot.struct_definition.members.find((field) => field.name === changedField)
-    ?? null;
+  return packedFields.find((field) => field.name === changedFields[0]) ?? null;
 }
 
 export function ContractSection({
@@ -195,12 +189,12 @@ export function Timeline({ entries, chain, showContract, showHex }: { entries: T
                 event.effect === 'noop',
               )
             : null;
-          const structMember = timelineStructMember(slot, structuredFields?.changedFields ?? []);
+          const packedMember = timelinePackedMember(slot, structuredFields?.changedFields ?? []);
           const structuredFieldNames = structuredFields?.displayedFields ?? [];
           const unchanged = event.effect === 'noop';
-          const hasStructuredChildren = !structMember && structuredFieldNames.length > 0;
-          const identity = deriveStorageIdentity(slot, structMember, {
-            packed: Boolean(!structMember && slot.packed_fields?.length),
+          const hasStructuredChildren = !packedMember && structuredFieldNames.length > 0;
+          const identity = deriveStorageIdentity(slot, packedMember, {
+            packed: Boolean(!packedMember && slot.packed_fields?.length),
           });
           const identityMetadata = storageIdentityMetadata(identity);
           const structuredHeaderClass = identity.path?.includes('[')
@@ -246,7 +240,7 @@ export function Timeline({ entries, chain, showContract, showHex }: { entries: T
                 {hasStructuredChildren && (
                   <StructuredFieldNames
                     fields={structuredFieldNames}
-                    members={slot.struct_definition?.members}
+                    members={slot.packed_fields ?? undefined}
                     className="mt-0"
                   />
                 )}

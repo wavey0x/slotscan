@@ -12,7 +12,8 @@ StorageJournal
               |
               v
 TransactionAnalysisService
-  LayoutIndex -> SlotPathResolver -> bound ValueDecoder
+  SlotResolver (what a slot means) -> prove_word (was it live at that step)
+  -> TypeDecoder (what its word holds)
               |
               v
 API presenters
@@ -28,6 +29,22 @@ API presenters
 - `persistent` and `transient` slot namespaces are distinct.
 - Capability flags state whether execution order, frame outcomes, per-write old values, and final state are complete.
 - Event truncation never changes the authoritative state summary.
+
+## Slot resolution
+
+`SlotResolver` gives a slot a name in only two cases: it lies inside a
+compiler-declared variable, or it lies just above a keccak256 root whose
+preimage names another resolvable slot. Both cases use the same typed descent
+through structs and arrays, so nesting needs no special cases. It returns one
+`StorageWord`: the container path plus every declared field that shares the word.
+
+- Preimages come from the trace first, then from hashes the compiler folds into
+  constants. Key order follows the layout language.
+- Elements of dynamic arrays and data words of long strings also need a length
+  that covered them at that execution step. If any write to a slot lacks that
+  proof, every write to the slot stays raw.
+- A slot with neither a declaration nor a preimage stays raw. It is never
+  attributed by proximity to a base slot.
 
 ## Persistence
 

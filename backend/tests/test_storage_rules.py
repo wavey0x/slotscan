@@ -10,6 +10,7 @@ from app.services.storage_rules import (
     encode_mapping_key,
     storage_rules_for_layout,
 )
+from app.services.tracer.slot_resolver import SlotResolver
 
 
 ADDRESS_KEY = "0x1111111111111111111111111111111111111111"
@@ -117,22 +118,26 @@ class PureTypeLookupTests(unittest.TestCase):
         )
         layout = StorageLayout(
             contract_name="Types",
-            variables=[],
+            variables=[
+                StorageVariable("holder", 0, 0, 32, "owner_struct", "Owner"),
+            ],
             types={"owner_struct": struct},
         )
         before = layout.to_dict()
 
         synthesized = layout.get_type("t_uint256")
-        decoded = TypeDecoder(layout.types).decode(
+        word = SlotResolver(layout).resolve(0)
+        decoded = TypeDecoder().decode_word(
+            word,
             bytes.fromhex("00" * 12 + "11" * 20),
-            struct,
         )
 
         self.assertEqual(synthesized.label, "uint256")
         self.assertEqual(
-            decoded.decoded["owner"].lower(),
+            decoded.decoded.lower(),
             "0x1111111111111111111111111111111111111111",
         )
+        self.assertEqual(word.path, "holder.owner")
         self.assertEqual(layout.to_dict(), before)
         self.assertNotIn("t_uint256", layout.types)
         self.assertNotIn("t_address", layout.types)

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { PackedFieldResponse, StorageChangeResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { StorageLocationCell } from '@/components/ui/StorageLocationCell';
@@ -18,6 +19,8 @@ export function PackedFieldRow({
   initialEncoded,
   finalEncoded,
   borderClass,
+  expandButton,
+  notice,
 }: {
   field: PackedFieldResponse;
   isFirst: boolean;
@@ -31,6 +34,9 @@ export function PackedFieldRow({
   initialEncoded: string | null;
   finalEncoded: string | null;
   borderClass?: string;
+  /** Shown on the first row of a slot that has no header row to hold them. */
+  expandButton?: ReactNode;
+  notice?: ReactNode;
 }) {
   const showTree = totalFields > 1;
   // Without a struct header there is no parent row, so the trunk starts at the
@@ -38,7 +44,7 @@ export function PackedFieldRow({
   const treeTop = isFirst && !hasHeader ? '50%' : 0;
   return (
     <tr className={cn('hover:bg-gray-50', borderClass)}>
-      <td className="w-5 px-1 py-0.5 align-top"><span className="inline-block h-4 w-4" /></td>
+      <td className="w-5 px-1 py-0.5 align-top">{expandButton ?? <span className="inline-block h-4 w-4" />}</td>
       <td className="relative w-48 py-0.5 pl-1 pr-1">
         {showTree && (
           <>
@@ -49,6 +55,7 @@ export function PackedFieldRow({
         <div className="pl-4 font-mono text-xs leading-tight">
           <span className="text-gray-400">{field.type_label}</span>{' '}
           <span className="font-medium text-gray-900">{field.name}</span>
+          {notice && <div>{notice}</div>}
         </div>
       </td>
       <td className="px-1 py-0.5 align-top">

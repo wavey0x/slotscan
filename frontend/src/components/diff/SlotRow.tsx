@@ -11,22 +11,13 @@
 import { useState } from 'react';
 import { SlotChangeResponse } from '@/lib/types';
 import { formatStorageLocation } from '@/lib/storage-location';
-import {
-  cn,
-  valuesEqual,
-} from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { DetailPopover } from '@/components/ui/DetailPopover';
 import { StorageLocationCell } from '@/components/ui/StorageLocationCell';
-import {
-  deriveStructuredValueFields,
-  isStructuredDecodedValue,
-  StructuredFieldNames,
-  StructuredValueDiff,
-} from './ValueDiff';
 import { StorageEvidenceDetail } from './StorageEvidenceDetail';
 import { StorageVariableCell } from './StorageVariableCell';
 import { InterimPackedChangeRows, PackedFieldRow } from './PackedFieldRows';
-import { deriveStorageIdentity, storageIdentityMetadata } from './storageIdentity';
+import { deriveStorageIdentity } from './storageIdentity';
 import { deriveSlotDisplay } from './slotDisplay';
 import { StorageValueDiff } from './StorageValueDiff';
 
@@ -57,33 +48,14 @@ export function SlotRow({
     singlePackedField,
     revertedWriteCount,
   } = deriveSlotDisplay(slot);
-  const structMember = slot.struct_field && slot.struct_definition
-    ? slot.struct_definition.members.find((member) => member.name === slot.struct_field) ?? null
-    : null;
-  const identityMember = singlePackedField || structMember;
-  const identity = deriveStorageIdentity(slot, identityMember, {
-    packed: hasPacked && !identityMember,
+  const identity = deriveStorageIdentity(slot, singlePackedField, {
+    packed: hasPacked && !singlePackedField,
   });
+  // Separate top-level variables that share a word have no parent to show.
+  const hasContainer = Boolean(slot.variable_path);
   const parentIdentity = deriveStorageIdentity(slot, null, { packed: hasPacked });
   const location = formatStorageLocation({ slot: slot.slot });
   const canExpand = hasInterimChanges;
-  const structuredBefore = !showHex
-    && !hasPacked
-    && isStructuredDecodedValue(slot.before.value_decoded)
-    ? slot.before.value_decoded
-    : null;
-  const structuredAfter = !showHex
-    && !hasPacked
-    && isStructuredDecodedValue(slot.after.value_decoded)
-    ? slot.after.value_decoded
-    : null;
-  const structuredFields = structuredBefore && structuredAfter
-    ? deriveStructuredValueFields(structuredBefore, structuredAfter)
-    : null;
-  const structuredHeaderClass = identity.path?.includes('[')
-    ? 'h-10 overflow-hidden'
-    : storageIdentityMetadata(identity) ? 'h-8 overflow-hidden' : 'h-5 overflow-hidden';
-
   const revertedNotice = revertedWriteCount > 0 ? (
     <span className="inline-block mt-0.5 text-[9px] uppercase tracking-wide text-amber-600">
       {revertedWriteCount === 1 ? 'reverted write' : `${revertedWriteCount} reverted writes`}
@@ -112,8 +84,8 @@ export function SlotRow({
 
   return (
     <>
-      {/* PACKED FIELDS: Struct header row (if has struct definition) */}
-      {showPackedAsTree && !showHex && slot.struct_definition?.name && (
+      {/* PACKED FIELDS: Header row naming the struct or array that holds them */}
+      {showPackedAsTree && !showHex && hasContainer && (
         <tr className={cn('hover:bg-gray-50/50', expanded && 'bg-gray-50/30', slotBorderClass)}>
           <td className={cn('px-1 py-0.5 w-5 align-top', isFirst && 'pt-1')}>
             {canExpand ? expandButton : <span className="w-4 h-4 inline-block" />}
@@ -151,17 +123,19 @@ export function SlotRow({
           field={field}
           isFirst={idx === 0}
           isLast={idx === displayedPackedFields.length - 1}
-          hasHeader={Boolean(slot.struct_definition?.name)}
+          hasHeader={hasContainer}
           totalFields={displayedPackedFields.length}
           chainId={chainId}
           showStep={showStep}
-          // Show slot/step on first field row only if no struct header
-          slotInfo={!slot.struct_definition?.name && idx === 0 ? location : undefined}
-          step={!slot.struct_definition?.name && idx === 0 ? firstStep : undefined}
+          // Show slot/step on first field row only without a header
+          slotInfo={!hasContainer && idx === 0 ? location : undefined}
+          step={!hasContainer && idx === 0 ? firstStep : undefined}
           initialEncoded={slot.before.value_encoded}
           finalEncoded={slot.after.value_encoded}
-          // Add border on first field row if no struct header
-          borderClass={!slot.struct_definition?.name && idx === 0 ? slotBorderClass : undefined}
+          // Add border on first field row without a header
+          borderClass={!hasContainer && idx === 0 ? slotBorderClass : undefined}
+          expandButton={!hasContainer && idx === 0 && canExpand ? expandButton : undefined}
+          notice={!hasContainer && idx === 0 ? revertedNotice : undefined}
         />
       ))}
 
@@ -176,22 +150,13 @@ export function SlotRow({
             className={cn('px-1 py-0.5 align-top w-48 whitespace-normal', isFirst && 'pt-1')}
             data-testid="slot-variable"
           >
-            <div className={structuredFields ? structuredHeaderClass : undefined}>
-              <DetailPopover content={variableDetail} delay={200} maxWidth="max-w-sm">
-                <StorageVariableCell
-                  identity={identity}
-                  chainId={chainId}
-                  metadataTestId="storage-variable-meta"
-                />
-              </DetailPopover>
-            </div>
-            {structuredFields && (
-              <StructuredFieldNames
-                fields={structuredFields.displayedFields}
-                members={slot.struct_definition?.members}
-                className="mt-0"
+            <DetailPopover content={variableDetail} delay={200} maxWidth="max-w-sm">
+              <StorageVariableCell
+                identity={identity}
+                chainId={chainId}
+                metadataTestId="storage-variable-meta"
               />
-            )}
+            </DetailPopover>
             {revertedNotice && <div>{revertedNotice}</div>}
           </td>
 
@@ -199,46 +164,21 @@ export function SlotRow({
             className={cn('px-1 py-0.5 align-top', isFirst && 'pt-1')}
             data-testid="slot-value"
           >
-            {(() => {
-              // Use packed field values if single packed field without struct
-              const beforeDecoded = singlePackedField ? singlePackedField.before.value_decoded : slot.before.value_decoded;
-              const afterDecoded = singlePackedField ? singlePackedField.after.value_decoded : slot.after.value_decoded;
-              const unchanged = valuesEqual(beforeDecoded, afterDecoded);
-
-              if (!showHex && isStructuredDecodedValue(beforeDecoded) && isStructuredDecodedValue(afterDecoded)) {
-                return (
-                  <>
-                    {structuredFields && <div aria-hidden="true" className={structuredHeaderClass} />}
-                    <StructuredValueDiff
-                      before={beforeDecoded}
-                      after={afterDecoded}
-                      beforeClassName="text-gray-300"
-                      afterClassName={unchanged ? 'text-gray-300' : 'text-gray-900'}
-                      displayedFields={structuredFields?.displayedFields}
-                    />
-                  </>
-                );
-              }
-
-              return (
-                <StorageValueDiff
-                  before={{
-                    value_decoded: beforeDecoded,
-                    value_encoded: slot.before.value_encoded,
-                  }}
-                  after={{
-                    value_decoded: afterDecoded,
-                    value_encoded: slot.after.value_encoded,
-                  }}
-                  showHex={showHex}
-                  chainId={chainId}
-                  unchanged={unchanged}
-                  beforeClassName="text-gray-300"
-                  afterClassName="text-gray-900"
-                  unchangedClassName="text-gray-400"
-                />
-              );
-            })()}
+            <StorageValueDiff
+              before={{
+                value_decoded: (singlePackedField ?? slot).before.value_decoded,
+                value_encoded: slot.before.value_encoded,
+              }}
+              after={{
+                value_decoded: (singlePackedField ?? slot).after.value_decoded,
+                value_encoded: slot.after.value_encoded,
+              }}
+              showHex={showHex}
+              chainId={chainId}
+              beforeClassName="text-gray-300"
+              afterClassName="text-gray-900"
+              unchangedClassName="text-gray-400"
+            />
           </td>
 
           <td className={cn('hidden px-1 py-0.5 w-8 align-top sm:table-cell', isFirst && 'pt-1')}>
@@ -283,69 +223,29 @@ export function SlotRow({
         }
 
         // Non-packed: existing flat display
-        const unchanged = valuesEqual(change.before.value_decoded, change.after.value_decoded);
-        const afterClassName = unchanged ? 'text-gray-400' : 'text-gray-900';
-        const interimStructuredBefore = !showHex
-          && isStructuredDecodedValue(change.before.value_decoded)
-          ? change.before.value_decoded
-          : null;
-        const interimStructuredAfter = !showHex
-          && isStructuredDecodedValue(change.after.value_decoded)
-          ? change.after.value_decoded
-          : null;
-        const interimStructuredFields = interimStructuredBefore && interimStructuredAfter
-          ? deriveStructuredValueFields(
-              interimStructuredBefore,
-              interimStructuredAfter,
-              unchanged,
-            )
-          : null;
-
         return (
           <tr key={idx} className={cn('bg-gray-100/80', !isFirstChange && 'border-t border-gray-300')}>
             <td className="pl-3 py-0.5 align-top" />
             <td className="pl-3 py-0.5 align-top" data-testid="interim-variable">
-              <div className="flex items-start gap-2">
-                <div className="w-8 shrink-0">
-                  <div className="flex flex-col items-start gap-0.5">
-                    <span className="text-[10px] text-gray-400">{idx + 1}/{slot.changes.length}</span>
-                    {change.frame_outcome === 'reverted' && (
-                      <span className="text-[9px] uppercase tracking-wide text-amber-600">
-                        reverted
-                      </span>
-                    )}
-                  </div>
-                </div>
-                {interimStructuredFields && (
-                  <StructuredFieldNames
-                    fields={interimStructuredFields.displayedFields}
-                    members={slot.struct_definition?.members}
-                    className="mt-0 min-w-0 flex-1"
-                  />
+              <div className="flex w-8 flex-col items-start gap-0.5">
+                <span className="text-[10px] text-gray-400">{idx + 1}/{slot.changes.length}</span>
+                {change.frame_outcome === 'reverted' && (
+                  <span className="text-[9px] uppercase tracking-wide text-amber-600">
+                    reverted
+                  </span>
                 )}
               </div>
             </td>
             <td className="pl-3 py-0.5 align-top" data-testid="interim-value">
-              {interimStructuredBefore && interimStructuredAfter && interimStructuredFields ? (
-                <StructuredValueDiff
-                  before={interimStructuredBefore}
-                  after={interimStructuredAfter}
-                  beforeClassName="text-gray-300"
-                  afterClassName={afterClassName}
-                  displayedFields={interimStructuredFields.displayedFields}
-                />
-              ) : (
-                <StorageValueDiff
-                  before={change.before}
-                  after={change.after}
-                  showHex={showHex}
-                  chainId={chainId}
-                  unchanged={unchanged}
-                  beforeClassName="text-gray-300"
-                  afterClassName="text-gray-900"
-                  unchangedClassName="text-gray-400"
-                />
-              )}
+              <StorageValueDiff
+                before={change.before}
+                after={change.after}
+                showHex={showHex}
+                chainId={chainId}
+                beforeClassName="text-gray-300"
+                afterClassName="text-gray-900"
+                unchangedClassName="text-gray-400"
+              />
             </td>
             <td className="hidden px-1 py-0.5 align-top sm:table-cell" />
             {showStep && (

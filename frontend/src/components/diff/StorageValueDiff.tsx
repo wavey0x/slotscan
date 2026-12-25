@@ -7,6 +7,15 @@ interface ScalarStorageValue {
   value_encoded?: string | null;
 }
 
+/** Compare what is on screen; a value unknown on both sides proves nothing. */
+function sameValue(before: ScalarStorageValue, after: ScalarStorageValue, showHex: boolean) {
+  const known = (value: unknown) => value !== null && value !== undefined;
+  if (!showHex && known(before.value_decoded) && known(after.value_decoded)) {
+    return valuesEqual(before.value_decoded, after.value_decoded);
+  }
+  return known(before.value_encoded) && before.value_encoded === after.value_encoded;
+}
+
 export function StorageValueDiff({
   before,
   after,
@@ -26,7 +35,7 @@ export function StorageValueDiff({
   afterClassName?: string;
   unchangedClassName?: string;
 }) {
-  const isUnchanged = unchanged ?? valuesEqual(before.value_decoded, after.value_decoded);
+  const isUnchanged = unchanged ?? sameValue(before, after, showHex);
   const resolvedAfterClassName = isUnchanged ? unchangedClassName : afterClassName;
   const mode = showHex ? 'hex' : 'decoded';
 

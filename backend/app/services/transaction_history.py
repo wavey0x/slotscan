@@ -19,6 +19,7 @@ from app.services.layout import LayoutParser
 from app.services.resolver import ContractResolver
 from app.services.tracer import TransactionAnalysisService
 from app.services.tracer.journal import StorageJournal
+from app.services.tracer.preimage_index import PreimageIndex
 from app.services.verification import VerificationService
 from app.services.web3_provider import Web3Provider
 
@@ -83,6 +84,7 @@ class TransactionHistoryService:
             receipt,
         )
         journal = self.tracer.build_journal(artifact)
+        preimages = PreimageIndex.from_hex(artifact.preimage_lookup)
         discovered_owners = storage_addresses or self.tracer.persistent_storage_owners(
             artifact,
             journal,
@@ -294,6 +296,7 @@ class TransactionHistoryService:
                 layouts_by_code_address=layouts_by_code_address,
                 sources_by_code_address=sources_by_code_address,
                 journal=journal,
+                preimages=preimages,
             )
             code_layout_names = [
                 layouts_by_code_address[target].contract_name

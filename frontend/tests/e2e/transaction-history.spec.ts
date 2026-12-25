@@ -204,7 +204,18 @@ function structuredValueSlot() {
     value_type: 'Vest',
     before,
     after,
-    packed_fields: null,
+    packed_fields: ([
+      ['duration', 'uint64', 0, 8],
+      ['amount', 'uint128', 8, 16],
+      ['claimed', 'uint64', 24, 8],
+    ] as const).map(([name, type_label, offset, size]) => ({
+      name,
+      type_label,
+      offset,
+      size,
+      before: { value_decoded: before.value_decoded[name] },
+      after: { value_decoded: after.value_decoded[name] },
+    })),
     struct_field: null,
     struct_definition: {
       name: 'Vest',
@@ -726,7 +737,7 @@ test('transaction histories disclose proven equivalent layout sources', async ({
   ).toBeVisible();
 });
 
-test('structured values show only changed fields without spilling', async ({ page }) => {
+test('one changed packed member collapses to its own path and keeps full history', async ({ page }) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   const slot = structuredValueSlot();
   slot.changes = [
@@ -750,45 +761,104 @@ test('structured values show only changed fields without spilling', async ({ pag
   await page.getByTestId('contract-toggle').click();
 
   const variable = page.getByTestId('slot-variable');
-  const diff = page.getByTestId('structured-value-diff');
-  const fields = variable.getByTestId('structured-variable-fields');
-  await expect(fields).toContainText('uint64 claimed');
-  await expect(fields.getByText('duration', { exact: true })).toHaveCount(0);
-  await expect(fields.getByText('amount', { exact: true })).toHaveCount(0);
-  await expect(diff).toBeVisible();
-  await expect(diff).not.toContainText('claimed');
-  await expect(diff).not.toContainText('duration');
-  await expect(diff).not.toContainText('amount');
-  await expect(diff).toContainText('2e18');
-  const fieldBox = await fields.getByTestId('structured-variable-field').boundingBox();
-  const valueBox = await diff.getByTestId('structured-field-change').boundingBox();
-  expect(fieldBox).not.toBeNull();
-  expect(valueBox).not.toBeNull();
-  expect(Math.abs(fieldBox!.y - valueBox!.y)).toBeLessThan(2);
-  expect(await diff.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  const beforeBox = await diff.getByTestId('value-before').boundingBox();
-  const afterBox = await diff.getByTestId('value-after').boundingBox();
-  expect(beforeBox).not.toBeNull();
-  expect(afterBox).not.toBeNull();
-  expect(Math.abs(beforeBox!.x - afterBox!.x)).toBeLessThan(1);
-  expect(afterBox!.y).toBeGreaterThan(beforeBox!.y);
-
-  await diff.getByRole('button', { name: 'Copy new claimed' }).click();
+  await expect(variable.getByTestId('keyed-variable-primary')).toHaveText('claimed');
+  await expect(variable).toContainText('uint64');
+  const value = page.getByTestId('slot-value');
+  await expect(value.getByTestId('value-after')).toContainText('2e18');
+  await value.getByRole('button', { name: 'Copy new value' }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('2000000000000000000');
 
   await page.getByRole('button', { name: 'Expand write history' }).click();
-  await expect(page.getByTestId('interim-variable')).toHaveCount(2);
-  await expect(page.getByTestId('interim-variable').first()).toContainText('uint64 claimed');
-  const interimFieldBox = await page.getByTestId('interim-variable').first()
-    .getByTestId('structured-variable-field').boundingBox();
-  const interimValueBox = await page.getByTestId('interim-value').first()
-    .getByTestId('structured-field-change').boundingBox();
-  expect(interimFieldBox).not.toBeNull();
-  expect(interimValueBox).not.toBeNull();
-  expect(Math.abs(interimFieldBox!.y - interimValueBox!.y)).toBeLessThan(2);
+  await expect(page.getByTestId('interim-variable').filter({ hasText: 'uint64 claimed' })).toHaveCount(2);
   for (const valueCell of await page.getByTestId('interim-value').all()) {
     await expect(valueCell).not.toContainText('claimed');
   }
+});
+
+test('packed words name each occupant without inventing a parent', async ({ page }) => {
+  const field = (name: string, typeLabel: string, offset: number, before: unknown, after: unknown) => ({
+    name,
+    type_label: typeLabel,
+    offset,
+    size: 4,
+    before: { value_decoded: before },
+    after: { value_decoded: after },
+  });
+  const packed = (overrides: Record<string, unknown>, fields: ReturnType<typeof field>[]) => {
+    const base = packedStructSlot();
+    const side = (key: 'before' | 'after') => ({
+      ...base[key],
+      value_decoded: Object.fromEntries(fields.map((item) => [item.name, item[key].value_decoded])),
+    });
+    return {
+      ...base,
+      struct_definition: null,
+      ...overrides,
+      before: side('before'),
+      after: side('after'),
+      packed_fields: fields,
+      changes: base.changes.map((change) => ({
+        ...change,
+        before: side('before'),
+        after: side('after'),
+      })),
+    };
+  };
+  const shared = packed({ slot: `0x${'0'.repeat(63)}1`, variable_name: 'paused', variable_path: null }, [
+    field('paused', 'bool', 0, false, true),
+    field('owner', 'address', 1, null, '0x1111111111111111111111111111111111111111'),
+  ]);
+  shared.changes = [
+    shared.changes[0],
+    { ...shared.changes[0], step: shared.changes[0].step + 1, frame_outcome: 'reverted' },
+  ];
+  const array = packed({
+    slot: `0x${'0'.repeat(63)}2`,
+    variable_name: 'rates',
+    variable_path: 'rates',
+    type_label: 'uint32[4]',
+  }, [
+    field('[0]', 'uint32', 0, 1, 2),
+    field('[1]', 'uint32', 4, 3, 4),
+  ]);
+  const contract = resolutionContract({
+    name: 'PackedWords',
+    is_verified: true,
+    layout_available: true,
+    slots: [shared, array],
+  });
+  const response = resolutionResponse([contract]);
+  response.global_order = [shared, array].map((slot, ordinal) => ({
+    ordinal,
+    step: slot.changes[0].step,
+    storage_address: contract.storage_address,
+    slot: slot.slot,
+    event_index: 0,
+  }));
+  await page.route(`**/api/slotscan/tx/1/${RESOLUTION_TX}*`, async (route) => {
+    await route.fulfill({ json: response });
+  });
+
+  await page.goto(`/1/tx/${RESOLUTION_TX}`);
+  await page.getByTestId('contract-toggle').click();
+  const report = page.getByTestId('transaction-results');
+  await expect(report.getByText('owner', { exact: true })).toBeVisible();
+  await expect(report).not.toContainText('paused.owner');
+  await expect(report.getByText('reverted write', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Expand write history' }).click();
+  await expect(page.getByTestId('interim-variable').filter({ hasText: 'owner' })).toHaveCount(2);
+  await expect(report.getByText('rates', { exact: true })).toBeVisible();
+  await expect(report.getByText('[1]', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Hex' }).click();
+  await expect(report.getByText('paused, owner', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Decoded' }).click();
+  await page.getByRole('button', { name: 'Timeline' }).click();
+  const events = page.getByTestId('timeline-event');
+  await expect(events).toHaveCount(2);
+  await expect(events.nth(0).getByTestId('timeline-variable')).toContainText('paused, owner');
+  await expect(events.nth(1).getByTestId('structured-variable-field').nth(1)).toContainText('uint32 [1]');
 });
 
 test('packed change detection uses full values rather than compact display text', async ({ page }) => {
@@ -841,6 +911,8 @@ test('collapsed no-op packed slots retain their packed marker in hex mode', asyn
   const zeroAddress = `0x${'00'.repeat(20)}`;
   const slot = {
     ...base,
+    variable_path: null,
+    type_label: null,
     packed_fields: [
       {
         name: 'doHealthCheck',
@@ -886,7 +958,7 @@ test('collapsed no-op packed slots retain their packed marker in hex mode', asyn
   const contractSection = page.getByRole('heading', { name: 'TokenizedStrategy' }).locator('xpath=ancestor::section');
   await contractSection.getByTestId('contract-toggle').click();
 
-  const collapsedRow = contractSection.getByText('doHealthCheck', { exact: true }).locator('xpath=ancestor::tr');
+  const collapsedRow = contractSection.getByText('doHealthCheck, emergencyAdmin', { exact: true }).locator('xpath=ancestor::tr');
   await expect(collapsedRow.getByTestId('storage-variable-meta')).toContainText('packed');
 
   await page.getByRole('button', { name: 'Decoded' }).click();

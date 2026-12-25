@@ -6,10 +6,8 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 
-from app.api.routes.transactions import (
-    _group_changes_by_slot,
-    get_transaction_storage_history,
-)
+from app.api.routes.transactions import get_transaction_storage_history
+from app.api.slot_responses import group_changes_by_slot
 from app.config import Settings
 from app.models.domain import (
     ContractMetadata,
@@ -309,11 +307,11 @@ class TransactionOwnerTests(TestCase):
         restored = self.tracer.project_trace_artifact(value, ADDRESS_A)
         reverted = self.tracer.project_trace_artifact(value, ADDRESS_B)
 
-        restored_slots = _group_changes_by_slot(
+        restored_slots = group_changes_by_slot(
             restored.changes,
             storage_address=ADDRESS_A.upper().replace("0X", "0x"),
         )
-        reverted_slots = _group_changes_by_slot(reverted.changes, storage_address=ADDRESS_B)
+        reverted_slots = group_changes_by_slot(reverted.changes, storage_address=ADDRESS_B)
 
         self.assertEqual(restored_slots[0].classification, "restored")
         self.assertEqual(restored_slots[0].event_count, 3)

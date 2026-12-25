@@ -45,17 +45,32 @@ function dataPartQualifier(
   return `${index + 1}/${count}`;
 }
 
+/** Names shown for a word shared by variables that have no common container. */
+const MAX_SHARED_NAMES = 3;
+
+function sharedVariableNames(names: string[]): string {
+  if (names.length <= MAX_SHARED_NAMES) return names.join(', ');
+  const shown = names.slice(0, MAX_SHARED_NAMES - 1);
+  return `${shown.join(', ')} +${names.length - shown.length} more`;
+}
+
 function variablePath(
-  slot: Pick<SlotChangeResponse, 'variable_name' | 'variable_path'>,
+  slot: Pick<SlotChangeResponse, 'variable_name' | 'variable_path' | 'packed_fields'>,
   member?: StorageIdentityMember | null,
 ): string | null {
-  const rawBase = slot.variable_path || slot.variable_name;
-  if (!rawBase) return null;
+  if (!slot.variable_path) {
+    // Separate top-level variables can share one word. Each is already a full
+    // path, and naming only the first would misattribute the others.
+    if (member) return member.name;
+    const names = slot.packed_fields?.map((field) => field.name) ?? [];
+    return names.length > 0 ? sharedVariableNames(names) : slot.variable_name;
+  }
 
-  const base = canonicalVariablePath(rawBase);
+  const base = canonicalVariablePath(slot.variable_path);
   if (!base) return null;
   if (!member || base.endsWith(`.${member.name}`)) return base;
-  return `${base}.${member.name}`;
+  // Packed array elements arrive as "[3]" and struct members as "name".
+  return member.name.startsWith('[') ? `${base}${member.name}` : `${base}.${member.name}`;
 }
 
 export function deriveStorageIdentity(

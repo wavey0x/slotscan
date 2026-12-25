@@ -80,32 +80,22 @@ def clean_type_label(label: str) -> str:
     return strip_struct_parent(result)
 
 
+_CONTRACT_REFERENCE = re.compile(
+    r"\b(?:contract|interface)(?:\s+[\w.$]+|\([\w.$]+\)\d*)?(?=$|[^\w])"
+)
+_TOKEN_INTERFACE = re.compile(r"^I?ERC\d+\w*(?=$|\[)")
+
+
 def normalize_contract_label(label: str, kind: Optional[str] = None) -> str:
-    """Convert contract/interface labels to address for display.
+    """Clean a type label and show contract references as the address they store.
 
-    Contract types (ERC20, IERC20, contract Foo, etc.) are all stored as addresses
-    in the EVM, so we display them as "address" for clarity.
-
-    Args:
-        label: The type label (e.g., "ERC20", "contract IERC20", "address")
-        kind: The StorageType.kind value (e.g., "contract", "value")
-
-    Returns:
-        "address" for contract types, cleaned label otherwise
+    Handles references nested in arrays and mappings, so ``contract CToken[]``
+    reads as ``address[]``. ``kind`` is the ``StorageType.kind`` when known.
     """
-    # Check if kind explicitly indicates this is a contract type
-    if kind and kind.lower() == "contract":
+    if kind == "contract":
         return "address"
-
-    # Check if label indicates a contract/interface type
-    if label:
-        label_lower = label.lower()
-        # "contract Foo" or "contract(Foo)"
-        if label_lower.startswith("contract"):
-            return "address"
-        # Common interface patterns: IERC20, ERC20, ERC721, etc.
-        # These are contract types that Vyper/Solidity stores as addresses
-        if label_lower.startswith("ierc") or label_lower.startswith("erc"):
-            return "address"
-
-    return clean_type_label(label) if label else label
+    if not label:
+        return label
+    cleaned = _CONTRACT_REFERENCE.sub("address", clean_type_label(label))
+    # Vyper names an interface without any marker.
+    return _TOKEN_INTERFACE.sub("address", cleaned)
