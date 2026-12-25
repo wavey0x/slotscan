@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, ReactNode, useMemo, useState } from 'react';
+import { memo, ReactNode, useMemo, useState, useSyncExternalStore } from 'react';
 import { ChevronRight, X } from 'lucide-react';
 import { StorageLookupForm, StorageLookupTarget } from '@/components/layout/StorageLookupForm';
 import { ByteWord, byteRangeLabel, WordField } from '@/components/ui/ByteWord';
@@ -32,7 +32,15 @@ interface SlotVariables {
 }
 
 const cellClass = 'px-1 py-[5px] align-baseline sm:px-2';
-const COLUMN_COUNT = 6;
+/** Slot details, slot, variable and value always show; copy and type need room. */
+function visibleColumns(): number {
+  return 4 + ['(min-width: 640px)', '(min-width: 768px)'].filter((query) => matchMedia(query).matches).length;
+}
+
+function onResize(listener: () => void) {
+  window.addEventListener('resize', listener);
+  return () => window.removeEventListener('resize', listener);
+}
 
 /** Neighbors packed into one word read as one slot. */
 function groupBySlot(variables: StorageViewVariable[]): SlotVariables[] {
@@ -296,12 +304,13 @@ function LookupRows({ lookup, showHex, target, onDismiss }: {
 }
 
 function WordRow({ word, fields }: { word: string; fields: WordField[] }) {
-  const used = fields.reduce((total, field) => total + field.size, 0);
+  // Spanning a hidden column would bring it back as empty space.
+  const columns = useSyncExternalStore(onResize, visibleColumns, () => 6);
   return (
     <tr data-testid="word-detail">
-      <td colSpan={COLUMN_COUNT} className="pb-2.5 pt-1">
-        <div className="flex flex-wrap items-start gap-x-6 gap-y-2 rounded-lg bg-gray-50 px-3 py-3 text-xs sm:pl-8">
-          <div className="min-w-0 flex-1 basis-[20rem] xl:max-w-[40rem]">
+      <td colSpan={columns} className="pb-2.5 pt-1">
+        <div className="flex items-start gap-1 rounded-lg bg-gray-50 px-3 py-3 text-xs sm:pl-8">
+          <div className="min-w-0 max-w-[40rem] flex-1">
             <ByteWord word={word} fields={fields} label="Stored word" />
             <div className="mt-1.5 flex flex-wrap gap-x-4 font-mono text-gray-500">
               {[...fields].reverse().map((field) => (
@@ -311,10 +320,7 @@ function WordRow({ word, fields }: { word: string; fields: WordField[] }) {
               ))}
             </div>
           </div>
-          <div className="flex items-center gap-1 pt-1 text-gray-500">
-            {used} of 32 bytes used
-            <CopyButton value={word} label="Copy word" className="-my-1" />
-          </div>
+          <CopyButton value={word} label="Copy word" className="mt-0.5" />
         </div>
       </td>
     </tr>

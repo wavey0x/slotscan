@@ -396,8 +396,19 @@ test('values packed into one word share its slot and open as bytes', async ({ pa
   await page.getByRole('button', { name: 'Expand enabled, count' }).click();
   const word = page.getByTestId('word-detail');
   await expect(word.getByTestId('byte-word')).toBeVisible();
-  await expect(word).toContainText('2 of 32 bytes used');
   await expect(word.getByRole('button', { name: 'Copy word' })).toBeVisible();
+
+  // The open row spans every column on screen and none that are hidden.
+  const name = page.getByTestId('layout-variable').first();
+  for (const width of [390, 700, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const open = (await name.boundingBox())!.width;
+    expect((await word.boundingBox())!.width)
+      .toBeCloseTo((await page.getByRole('table').boundingBox())!.width, 0);
+    await page.getByRole('button', { name: 'Collapse enabled, count' }).click();
+    expect((await name.boundingBox())!.width).toBeCloseTo(open, 0);
+    await page.getByRole('button', { name: 'Expand enabled, count' }).click();
+  }
 });
 
 test('struct values expand into semantic member rows', async ({ page }) => {
