@@ -75,15 +75,15 @@ export function ThemeToggle() {
       aria-label={label}
       aria-pressed={theme === 'dark'}
       title={label}
-      className="inline-flex h-8 w-8 shrink-0 items-center justify-center border border-gray-300 text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900"
+      className="touch-hitbox inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900"
       onClick={() => {
         const next = appliedTheme() === 'dark' ? 'light' : 'dark';
         applyTheme(next, true);
         setTheme(next);
       }}
     >
-      <Moon aria-hidden="true" className="h-4 w-4 dark:hidden" strokeWidth={1.5} />
-      <Sun aria-hidden="true" className="hidden h-4 w-4 dark:block" strokeWidth={1.5} />
+      <Moon aria-hidden="true" className="h-4 w-4 dark:hidden" strokeWidth={1.75} />
+      <Sun aria-hidden="true" className="hidden h-4 w-4 dark:block" strokeWidth={1.75} />
     </button>
   );
 }

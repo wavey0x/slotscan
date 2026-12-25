@@ -18,47 +18,6 @@ from sqlalchemy.sql import func
 Base = declarative_base()
 
 
-class Contract(Base):
-    """Contract metadata and storage layout."""
-
-    __tablename__ = "contracts"
-
-    id = Column(Integer, primary_key=True)
-    chain_id = Column(Integer, nullable=False)
-    address = Column(String(100), nullable=False)
-
-    # Basic info
-    name = Column(String(200))
-    code_hash = Column(String(100))
-
-    # Proxy info
-    is_proxy = Column(Boolean, default=False)
-    proxy_type = Column(String(50))
-    implementation_address = Column(String(100))
-
-    # Verification info
-    is_verified = Column(Boolean, default=False)
-    verification_source = Column(String(50))
-    compiler_version = Column(String(50))
-    compiler_artifact_fingerprint = Column(String(64))
-    layout_provenance = Column(String(32))
-    layout_source_address = Column(String(100))
-
-    # Storage layout
-    storage_layout = Column(JSON)
-
-    # Timestamps
-    created_at = Column(DateTime, server_default=func.now())
-    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
-    verified_at = Column(DateTime)
-    source_checked_at = Column(DateTime)
-
-    __table_args__ = (
-        Index("idx_contracts_chain_address", chain_id, address, unique=True),
-        Index("idx_contracts_code_hash", code_hash),
-    )
-
-
 class TransactionTraceArtifact(Base):
     """One contract-agnostic trace artifact per transaction."""
 
@@ -174,5 +133,11 @@ class ContractSourceCache(Base):
             "code_address",
             "code_hash",
             name="uq_contract_source_cache_identity",
+        ),
+        Index(
+            "idx_contract_source_cache_code_hash",
+            chain_id,
+            code_hash,
+            code_address,
         ),
     )

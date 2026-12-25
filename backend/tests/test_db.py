@@ -21,27 +21,6 @@ from tests.sqlite_utils import run_alembic, upgrade_database
 
 
 EXPECTED_COLUMNS = {
-    "contracts": {
-        "id",
-        "chain_id",
-        "address",
-        "name",
-        "code_hash",
-        "is_proxy",
-        "proxy_type",
-        "implementation_address",
-        "is_verified",
-        "verification_source",
-        "compiler_version",
-        "compiler_artifact_fingerprint",
-        "layout_provenance",
-        "layout_source_address",
-        "storage_layout",
-        "created_at",
-        "updated_at",
-        "verified_at",
-        "source_checked_at",
-    },
     "transaction_trace_artifacts": {
         "id",
         "chain_id",
@@ -134,11 +113,10 @@ class SQLiteMigrationTests(unittest.TestCase):
                 self.assertEqual(
                     indexes,
                     {
-                        "idx_contracts_chain_address": (
-                            ("chain_id", "address"),
-                            1,
+                        "idx_contract_source_cache_code_hash": (
+                            ("chain_id", "code_hash", "code_address"),
+                            0,
                         ),
-                        "idx_contracts_code_hash": (("code_hash",), 0),
                         "idx_transaction_trace_artifacts_lookup": (
                             ("chain_id", "tx_hash"),
                             1,
@@ -175,6 +153,41 @@ class SQLiteMigrationTests(unittest.TestCase):
                 self.assertIn("'not_found'", source_checks[0]["sqltext"])
             finally:
                 sync_engine.dispose()
+
+
+    def test_upgrade_clears_old_layouts_and_keeps_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "slotscan.sqlite3"
+            run_alembic(database_path, "upgrade", "001")
+            engine = create_engine(URL.create("sqlite", database=str(database_path)))
+            try:
+                with engine.begin() as connection:
+                    connection.execute(
+                        text(
+                            "INSERT INTO historical_contract_resolutions "
+                            "(chain_id, address, block_number, code_hash) "
+                            "VALUES (1, '0x11', 1, '0xaa')"
+                        )
+                    )
+                    connection.execute(
+                        text(
+                            "INSERT INTO contract_source_cache "
+                            "(chain_id, code_address, code_hash, status) "
+                            "VALUES (1, '0x11', '0xaa', 'verified')"
+                        )
+                    )
+                run_alembic(database_path, "upgrade", "head")
+                with engine.connect() as connection:
+                    counts = [
+                        connection.scalar(text(f"SELECT count(*) FROM {table}"))
+                        for table in (
+                            "historical_contract_resolutions",
+                            "contract_source_cache",
+                        )
+                    ]
+                self.assertEqual(counts, [0, 1])
+            finally:
+                engine.dispose()
 
 
 class SQLiteContentionTests(unittest.IsolatedAsyncioTestCase):

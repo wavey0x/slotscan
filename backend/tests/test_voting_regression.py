@@ -4,7 +4,7 @@ import unittest
 
 from web3 import Web3
 
-from app.api.routes.transactions import _group_changes_by_slot
+from app.api.slot_responses import group_changes_by_slot
 from app.config import Settings
 from app.models.domain import StorageLayout, StorageType, StorageVariable
 from app.repositories.trace_cache import TransactionTraceArtifactData
@@ -241,12 +241,9 @@ class VotingRethAttributionRegressionTests(unittest.TestCase):
             [change.variable_path for change in diff.changes],
             [fixture["variable_path"]],
         )
-        slots = _group_changes_by_slot(
+        slots = group_changes_by_slot(
             diff.changes,
             storage_address=fixture["storage_address"],
-            layouts_by_code_address={
-                fixture["implementation_address"]: layout,
-            },
         )
         executed = next(
             field

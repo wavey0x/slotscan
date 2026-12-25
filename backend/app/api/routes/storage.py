@@ -3,9 +3,9 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.dependencies import get_storage_view_service
+from app.api.errors import api_error
 from app.models.api import StorageQueryRequest, StorageQueryResponse
-from app.models.errors import NotAContractError
-from app.services.storage_view import StorageQueryError, StorageViewService
+from app.services.storage_view import StorageViewService
 
 router = APIRouter(prefix="/api/slotscan/storage", tags=["storage"])
 
@@ -38,18 +38,5 @@ async def query_storage(
             declaration_id=request.access.declaration_id,
             steps=[step.model_dump() for step in request.access.steps],
         )
-    except StorageQueryError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail={"error": str(exc), "code": exc.code},
-        ) from exc
-    except NotAContractError as exc:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": str(exc), "code": "NOT_CONTRACT"},
-        ) from exc
     except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail={"error": str(exc), "code": "RPC_ERROR"},
-        ) from exc
+        raise api_error(exc) from exc

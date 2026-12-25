@@ -10,7 +10,7 @@ import re
 import resource
 import shutil
 import tempfile
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
@@ -31,7 +31,12 @@ from app.services.namespace_storage import (
     ERC7201_HARNESS_CONTRACT,
     ERC7201_HARNESS_SOURCE,
 )
-from app.utils.vyper import SEQUENTIAL_STORAGE, parse_vyper_version
+from app.services.vyper_types import VyperTypeBuilder
+from app.utils.vyper import (
+    SEQUENTIAL_STORAGE,
+    parse_vyper_version,
+    vyper_storage_policy,
+)
 
 if TYPE_CHECKING:
     from app.repositories.compiler_artifacts import CompilerArtifactRepository
@@ -75,22 +80,22 @@ def _limit_compiler_process(memory_limit_bytes: int, cpu_limit_seconds: int) -> 
         pass
 
 
-# Vyper type sizes in bytes
-VYPER_TYPE_SIZES = {
-    "address": 20,
-    "bool": 1,
-    "bytes32": 32,
-    "bytes20": 20,
-    "int128": 16,
-    "int256": 32,
-    "uint8": 1,
-    "uint16": 2,
-    "uint32": 4,
-    "uint64": 8,
-    "uint128": 16,
-    "uint256": 32,
-    "decimal": 32,  # Vyper decimal is 168-bit fixed point stored in 256 bits
-}
+def _flatten_vyper_layout(
+    entries: dict,
+    prefix: str = "",
+) -> Iterator[tuple[str, dict]]:
+    """Yield every variable, naming those of initialized modules by path.
+
+    Vyper 0.4 nests module storage as ``{"module": {"variable": {...}}}``.
+    """
+    for name, entry in entries.items():
+        if not isinstance(entry, dict):
+            continue
+        path = f"{prefix}{name.removeprefix('$.')}"
+        if isinstance(entry.get("slot"), int):
+            yield path, entry
+        else:
+            yield from _flatten_vyper_layout(entry, f"{path}.")
 
 
 class LayoutParser:
@@ -790,7 +795,7 @@ class LayoutParser:
             elif encoding == "dynamic_array":
                 storage_type.element_type = type_def.get("base")
 
-            elif "array" in type_id.lower():
+            elif type_id.startswith("t_array"):
                 storage_type.element_type = type_def.get("base")
                 storage_type.array_length = self._parse_array_length(type_id)
 
@@ -809,7 +814,7 @@ class LayoutParser:
             return "mapping"
         elif encoding == "dynamic_array":
             return "array"
-        elif "array" in type_id.lower():
+        elif type_id.startswith("t_array"):
             return "array"
         elif type_id.startswith("t_struct"):
             return "struct"
@@ -956,6 +961,7 @@ class LayoutParser:
             layout = self._normalize_vyper_layout(
                 raw_layout,
                 contract_name,
+                sources=sources,
                 compiler_version=compiler_version,
             )
 
@@ -989,10 +995,10 @@ class LayoutParser:
             enriched_variables = []
             for variable in inferred.variables:
                 compiled = compiled_by_name.get(variable.name)
-                duplicate_lock = (
-                    variable.name.startswith("nonreentrant.")
-                    and name_counts[variable.name] > 1
-                )
+                is_lock = variable.name.startswith("nonreentrant.")
+                duplicate_lock = is_lock and name_counts[variable.name] > 1
+                if compiled is None and not is_lock:
+                    continue  # The compiler gave this declaration no storage.
                 if compiled and not duplicate_lock:
                     enriched_variables.append(
                         replace(
@@ -1338,132 +1344,62 @@ class LayoutParser:
         raw_layout: dict,
         contract_name: str,
         *,
+        sources: dict[str, str],
         compiler_version: str | None = None,
     ) -> StorageLayout:
-        """
-        Convert Vyper storage layout output to our internal StorageLayout format.
+        """Convert ``vyper -f layout`` output to a storage layout.
 
-        Vyper format:
-            {"var_name": {"type": "...", "slot": N, "n_slots": M}, ...}
-
-        Target format (StorageLayout):
-            variables: [StorageVariable(name, slot, offset, size, type_id, label)]
-            types: {type_id: StorageType(...)}
+        The compiler decides every slot. Sources only explain what a type
+        contains, and a description whose width disagrees with the compiler's
+        ``n_slots`` is dropped, which leaves the variable named but undecoded.
         """
+        builder = VyperTypeBuilder(
+            (
+                content
+                for filename, content in sources.items()
+                if filename.endswith((".vy", ".vyi"))
+            ),
+            vyper_storage_policy(compiler_version),
+        )
         variables = []
-        types = {}
-
-        for var_name, var_info in raw_layout.items():
-            type_str = var_info.get("type", "uint256")
-            slot = var_info.get("slot", 0)
-            n_slots = var_info.get("n_slots", 1)
-
-            # Calculate size from type
-            size = self._get_vyper_type_size(type_str, n_slots)
-
+        unexplained: dict[str, StorageType] = {}
+        for name, entry in _flatten_vyper_layout(raw_layout):
+            declared = str(entry.get("type", "unknown"))
+            reported = entry.get("n_slots")
+            try:
+                type_id, slots = builder.add(declared, strict=True)
+            except ValueError:
+                slots = None
+            if slots is None or reported not in {None, slots}:
+                slots = reported or 1
+                type_id = declared if reported is None else f"{declared} ({slots} slots)"
+                # A struct without members reads as "contents unknown".
+                unexplained[type_id] = StorageType(
+                    type_id,
+                    declared,
+                    "struct",
+                    "inplace",
+                    num_bytes=slots * 32,
+                    members=[],
+                )
             variables.append(
                 StorageVariable(
-                    name=var_name,
-                    slot=slot,
-                    offset=0,  # Vyper doesn't pack variables within slots
-                    size=size,
-                    type_id=type_str,
-                    label=type_str,
+                    name=name,
+                    slot=entry["slot"],
+                    offset=0,  # Vyper never shares a slot between variables.
+                    size=slots * 32,
+                    type_id=type_id,
+                    label=declared,
                 )
             )
-
-            # Build type entry if not already present
-            if type_str not in types:
-                types[type_str] = self._build_vyper_type(type_str, n_slots)
-
-        # Sort variables by slot
-        variables.sort(key=lambda v: v.slot)
+        variables.sort(key=lambda variable: variable.slot)
 
         return StorageLayout(
             contract_name=contract_name,
             variables=variables,
-            types=types,
+            types={**builder.types, **unexplained},
             language="Vyper",
             compiler_version=compiler_version,
             storage_scheme=SEQUENTIAL_STORAGE,
         )
 
-    def _get_vyper_type_size(self, type_str: str, n_slots: int) -> int:
-        """Get the size in bytes for a Vyper type."""
-        # For mappings and dynamic arrays, size is 32 (one slot for base)
-        if type_str.startswith("HashMap[") or type_str.startswith("DynArray["):
-            return 32
-
-        # For static arrays, use n_slots
-        if "[" in type_str and not type_str.startswith("HashMap") and not type_str.startswith("DynArray"):
-            return n_slots * 32
-
-        # Check known types
-        if type_str in VYPER_TYPE_SIZES:
-            return VYPER_TYPE_SIZES[type_str]
-
-        # Default to 32 bytes (one slot)
-        return 32
-
-    def _build_vyper_type(self, type_str: str, n_slots: int) -> StorageType:
-        """Build a StorageType for a Vyper type string."""
-        # HashMap[key_type, value_type]
-        if type_str.startswith("HashMap["):
-            match = re.match(r'^HashMap\[(.+?),\s*(.+)\]$', type_str)
-            if match:
-                return StorageType(
-                    id=type_str,
-                    label=type_str,
-                    kind="mapping",
-                    encoding="mapping",
-                    key_type=match.group(1).strip(),
-                    value_type=match.group(2).strip(),
-                    num_bytes=32,
-                )
-
-        if re.fullmatch(r"(?:String|Bytes)\[\d+\]", type_str):
-            return StorageType(
-                id=type_str,
-                label=type_str,
-                kind="value",
-                encoding="bytes",
-                num_bytes=n_slots * 32,
-            )
-
-        # DynArray[element_type, max_len]
-        if type_str.startswith("DynArray["):
-            match = re.match(r'^DynArray\[(.+),\s*(\d+)\]$', type_str)
-            if match:
-                return StorageType(
-                    id=type_str,
-                    label=type_str,
-                    kind="array",
-                    encoding="dynamic_array",
-                    element_type=match.group(1).strip(),
-                    array_length=int(match.group(2)),
-                    num_bytes=32,
-                )
-
-        # Static array: type[length]
-        if "[" in type_str:
-            match = re.match(r'^(.+)\[(\d+)\]$', type_str)
-            if match:
-                return StorageType(
-                    id=type_str,
-                    label=type_str,
-                    kind="array",
-                    encoding="inplace",
-                    element_type=match.group(1).strip(),
-                    array_length=int(match.group(2)),
-                    num_bytes=n_slots * 32,
-                )
-
-        # Primitive/value type
-        size = VYPER_TYPE_SIZES.get(type_str, 32)
-        return StorageType(
-            id=type_str,
-            label=type_str,
-            kind="value",
-            encoding="inplace",
-            num_bytes=size,
-        )

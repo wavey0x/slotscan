@@ -6,21 +6,27 @@ import { ThemeToggle } from '@/components/layout/ThemeToggle';
 
 export function Header() {
   return (
-    <header className="relative border-b border-gray-300">
-      <div className="mx-auto flex min-h-16 w-full max-w-[90rem] items-center justify-between gap-6 px-4 py-3 sm:px-6 lg:px-8">
-        <Link href="/" className="flex items-center gap-2 text-base text-gray-900 no-underline hover:no-underline">
+    <header className="relative border-b border-gray-200">
+      <div className="mx-auto flex h-14 w-full max-w-[84rem] items-center gap-4 px-4 sm:gap-8 sm:px-6">
+        <Link href="/" className="flex shrink-0 items-center gap-2 text-base font-semibold tracking-tight text-gray-900 no-underline hover:no-underline">
           <Image
             src={icon}
-            alt="SlotScan logo"
-            width={32}
-            height={32}
+            alt=""
+            width={26}
+            height={26}
             priority
             className="theme-logo shrink-0"
           />
           <span>SlotScan</span>
         </Link>
-        <div className="flex min-w-0 items-center justify-end gap-3 sm:w-full sm:max-w-md">
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:justify-start">
           <GlobalLookup />
+          <Link
+            href="/1/compare"
+            className="touch-hitbox px-2 font-medium text-gray-500 no-underline transition-colors hover:text-gray-900 hover:no-underline sm:ml-auto"
+          >
+            Compare
+          </Link>
           <ThemeToggle />
         </div>
       </div>

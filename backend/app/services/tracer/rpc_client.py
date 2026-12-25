@@ -6,9 +6,15 @@ import re
 from typing import Any
 
 from web3 import Web3
+from web3.exceptions import TransactionNotFound
 
 from app.config import Settings
-from app.models.errors import RPCError, TraceNotAvailableError, TransactionNotFoundError
+from app.models.errors import (
+    RPCError,
+    TraceNotAvailableError,
+    TransactionNotFoundError,
+    UnsupportedChainError,
+)
 from app.services.web3_provider import Web3Provider
 
 
@@ -96,10 +102,11 @@ class TraceRPCClient:
         """Fetch a receipt without exposing provider details in public errors."""
         try:
             receipt = await self.web3_provider.get_transaction_receipt(chain_id, tx_hash)
+        except TransactionNotFound:
+            raise TransactionNotFoundError(tx_hash) from None
+        except UnsupportedChainError:
+            raise
         except Exception as exc:
-            lowered = str(exc).lower()
-            if "not found" in lowered or "transaction receipt" in lowered:
-                raise TransactionNotFoundError(tx_hash) from None
             logger.info(
                 "Receipt RPC failed for %s (%s)",
                 tx_hash,

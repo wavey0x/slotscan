@@ -1,0 +1,1398 @@
+[
+ {
+  "version": "0.1.0",
+  "address": "0x45F783CCE6B7FF23B2ab2D70e416cdb7D6055f51",
+  "source": "from vyper.interfaces import ERC20\nN_COINS: constant(int128) = 4\nZERO256: constant(uint256) = 0\nZEROS: constant(uint256[N_COINS]) = [ZERO256, ZERO256, ZERO256, ZERO256]\nTETHERED: constant(bool[N_COINS]) = [False, False, True, False]\nFEE_DENOMINATOR: constant(uint256) = 10 ** 10\nPRECISION: constant(uint256) = 10 ** 18\nPRECISION_MUL: constant(uint256[N_COINS]) = [convert(1, uint256), convert(1000000000000, uint256), convert(1000000000000, uint256), convert(1, uint256)]\nadmin_actions_delay: constant(uint256) = 3 * 86400\ncoins: public(address[N_COINS])\nunderlying_coins: public(address[N_COINS])\nbalances: public(uint256[N_COINS])\nA: public(uint256)\nfee: public(uint256)\nadmin_fee: public(uint256)\nmax_admin_fee: constant(uint256) = 5 * 10 ** 9\nowner: public(address)\ntoken: ERC20m\nadmin_actions_deadline: public(timestamp)\ntransfer_ownership_deadline: public(timestamp)\nfuture_A: public(uint256)\nfuture_fee: public(uint256)\nfuture_admin_fee: public(uint256)\nfuture_owner: public(address)\nkill_deadline: timestamp\nkill_deadline_dt: constant(uint256) = 2 * 30 * 86400\nis_killed: bool\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n",
+  "reads": [
+   {
+    "path": "coins[1]",
+    "slot": "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e564",
+    "preimages": [
+     "0x0000000000000000000000000000000000000000000000000000000000000000"
+    ]
+   },
+   {
+    "path": "underlying_coins[1]",
+    "slot": "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf7",
+    "preimages": [
+     "0x0000000000000000000000000000000000000000000000000000000000000001"
+    ]
+   },
+   {
+    "path": "balances[1]",
+    "slot": "0x405787fa12a823e0f2b7631cc41b3ba8828b3321ca811111fa75cd3aa3bb5acf",
+    "preimages": [
+     "0x0000000000000000000000000000000000000000000000000000000000000002"
+    ]
+   },
+   {
+    "path": "A",
+    "slot": "0x3",
+    "preimages": []
+   },
+   {
+    "path": "fee",
+    "slot": "0x4",
+    "preimages": []
+   },
+   {
+    "path": "admin_fee",
+    "slot": "0x5",
+    "preimages": []
+   },
+   {
+    "path": "owner",
+    "slot": "0x6",
+    "preimages": []
+   },
+   {
+    "path": "admin_actions_deadline",
+    "slot": "0x8",
+    "preimages": []
+   },
+   {
+    "path": "transfer_ownership_deadline",
+    "slot": "0x9",
+    "preimages": []
+   },
+   {
+    "path": "future_A",
+    "slot": "0xa",
+    "preimages": []
+   },
+   {
+    "path": "future_fee",
+    "slot": "0xb",
+    "preimages": []
+   },
+   {
+    "path": "future_admin_fee",
+    "slot": "0xc",
+    "preimages": []
+   },
+   {
+    "path": "future_owner",
+    "slot": "0xd",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.2.4",
+  "address": "0x2F50D538606Fa9EDD2B11E2446BEb18C9D5846bB",
+  "source": "WEEK: constant(uint256) = 604800\nWEIGHT_VOTE_DELAY: constant(uint256) = 10 * 86400\nstruct Point:\n    bias: uint256\n    slope: uint256\nstruct VotedSlope:\n    slope: uint256\n    power: uint256\n    end: uint256\ninterface VotingEscrow:\nMULTIPLIER: constant(uint256) = 10 ** 18\nadmin: public(address)\nfuture_admin: public(address)\ntoken: public(address)\nvoting_escrow: public(address)\nn_gauge_types: public(int128)\nn_gauges: public(int128)\ngauge_type_names: public(HashMap[int128, String[64]])\ngauges: public(address[1000000000])\ngauge_types_: HashMap[address, int128]\nvote_user_slopes: public(HashMap[address, HashMap[address, VotedSlope]])\nvote_user_power: public(HashMap[address, uint256])\nlast_user_vote: public(HashMap[address, HashMap[address, uint256]])\npoints_weight: public(HashMap[address, HashMap[uint256, Point]])\nchanges_weight: HashMap[address, HashMap[uint256, uint256]]\ntime_weight: public(HashMap[address, uint256])\npoints_sum: public(HashMap[int128, HashMap[uint256, Point]])\nchanges_sum: HashMap[int128, HashMap[uint256, uint256]]\ntime_sum: public(uint256[1000000000])\npoints_total: public(HashMap[uint256, uint256])\ntime_total: public(uint256)\npoints_type_weight: public(HashMap[int128, HashMap[uint256, uint256]])\ntime_type_weight: public(uint256[1000000000])\n",
+  "reads": [
+   {
+    "path": "admin",
+    "slot": "0x0",
+    "preimages": []
+   },
+   {
+    "path": "future_admin",
+    "slot": "0x1",
+    "preimages": []
+   },
+   {
+    "path": "token",
+    "slot": "0x2",
+    "preimages": []
+   },
+   {
+    "path": "voting_escrow",
+    "slot": "0x3",
+    "preimages": []
+   },
+   {
+    "path": "n_gauge_types",
+    "slot": "0x4",
+    "preimages": []
+   },
+   {
+    "path": "n_gauges",
+    "slot": "0x5",
+    "preimages": []
+   },
+   {
+    "path": "gauges[1]",
+    "slot": "0xa66cc928b5edb82af9bd49922954155ab7b0942694bea4ce44661d9a8736c689",
+    "preimages": [
+     "0x0000000000000000000000000000000000000000000000000000000000000007"
+    ]
+   },
+   {
+    "path": "vote_user_slopes[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222].slope",
+    "slot": "0x8c79b2b322765feaa0e00f18fa30ccc422349e7f90825344ad4525cb3c31988c",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000090000000000000000000000002222222222222222222222222222222222222222",
+     "0x6838b370668b4427aae24c3c2e4f862214cf7d71186543d07ce5eb912270214e0000000000000000000000002222222222222222222222222222222222222222",
+     "0x3b001cb16c5acb2121404edc161b61b937961a8f64da5380770ce7014bd3abd9"
+    ]
+   },
+   {
+    "path": "vote_user_power[0x2222222222222222222222222222222222222222]",
+    "slot": "0x4ef18a8e6e0a0f0775859a5b7f734237952337be3f5717bcfe7f85e4ac7879e4",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "last_user_vote[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0x24e16383cf9047845ba3c3b6b0e982757ed4fe53a15a8a57646544aea8189bc7",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000b0000000000000000000000002222222222222222222222222222222222222222",
+     "0xc491c91db9e64165c913c1807e82fd5d9e612d44266df956494bc20e2263ca870000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "points_weight[0x2222222222222222222222222222222222222222][7].bias",
+    "slot": "0xe442494c85e45dabe699ad940cb037bf926c544d94b69c9db2501e336c653ad2",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000002222222222222222222222222222222222222222",
+     "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c1800000000000000000000000000000000000000000000000000000000000000007",
+     "0xa7f585363b9cb839b0d4a439edd0314d565608c95d4ef0a81b0fb17569dc0136"
+    ]
+   },
+   {
+    "path": "time_weight[0x2222222222222222222222222222222222222222]",
+    "slot": "0x4d4e8c0d888ffdbecb5e17838c87dab6b6275d7ad242525ea615214cb48c0277",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000e0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "time_sum[1]",
+    "slot": "0x31ecc21a745e3968a04e9570e4425bc18fa8019c68028196b546d1669c200c69",
+    "preimages": [
+     "0x0000000000000000000000000000000000000000000000000000000000000011"
+    ]
+   },
+   {
+    "path": "points_total[7]",
+    "slot": "0xf2e2385bc2a5be32198cd1e425186910eb1a233b2b2a22be149cee4dc72d0162",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000007"
+    ]
+   },
+   {
+    "path": "time_total",
+    "slot": "0x13",
+    "preimages": []
+   },
+   {
+    "path": "time_type_weight[1]",
+    "slot": "0x55f448fdea98c4d29eb340757ef0a66cd03dbb9538908a6a81d96026b71ec476",
+    "preimages": [
+     "0x0000000000000000000000000000000000000000000000000000000000000015"
+    ]
+   }
+  ]
+ },
+ {
+  "version": "0.2.7",
+  "address": "0xeCb456EA5365865EbAb8a2661B0c503410e9B347",
+  "source": "interface Burner:\ninterface Curve:\ninterface AddressProvider:\ninterface Registry:\nMAX_COINS: constant(int128) = 8\nADDRESS_PROVIDER: constant(address) = 0x0000000022D53366457F9d5E68Ec105046FC4383\nstruct PoolInfo:\n    balances: uint256[MAX_COINS]\n    underlying_balances: uint256[MAX_COINS]\n    decimals: uint256[MAX_COINS]\n    underlying_decimals: uint256[MAX_COINS]\n    lp_token: address\n    A: uint256\n    fee: uint256\nownership_admin: public(address)\nparameter_admin: public(address)\nemergency_admin: public(address)\nfuture_ownership_admin: public(address)\nfuture_parameter_admin: public(address)\nfuture_emergency_admin: public(address)\nmin_asymmetries: public(HashMap[address, uint256])\nburners: public(HashMap[address, address])\nburner_kill: public(bool)\ndonate_approval: public(HashMap[address, HashMap[address, bool]])\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('burn')\n@nonreentrant('burn')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n",
+  "reads": [
+   {
+    "path": "ownership_admin",
+    "slot": "0x0",
+    "preimages": []
+   },
+   {
+    "path": "parameter_admin",
+    "slot": "0x1",
+    "preimages": []
+   },
+   {
+    "path": "emergency_admin",
+    "slot": "0x2",
+    "preimages": []
+   },
+   {
+    "path": "future_ownership_admin",
+    "slot": "0x3",
+    "preimages": []
+   },
+   {
+    "path": "future_parameter_admin",
+    "slot": "0x4",
+    "preimages": []
+   },
+   {
+    "path": "future_emergency_admin",
+    "slot": "0x5",
+    "preimages": []
+   },
+   {
+    "path": "min_asymmetries[0x2222222222222222222222222222222222222222]",
+    "slot": "0x609305e379cf1d5ea6010860f3cec80b8428a1153dc5a08b11017a72163ae10b",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000060000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "burners[0x2222222222222222222222222222222222222222]",
+    "slot": "0x6af613ad4858c7a0a5980ebee4f57a59ab80416574bbe9e2e2a1487a82f6896",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000070000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "burner_kill",
+    "slot": "0x8",
+    "preimages": []
+   },
+   {
+    "path": "donate_approval[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0x3b001cb16c5acb2121404edc161b61b937961a8f64da5380770ce7014bd3abd9",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000090000000000000000000000002222222222222222222222222222222222222222",
+     "0x6838b370668b4427aae24c3c2e4f862214cf7d71186543d07ce5eb912270214e0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   }
+  ]
+ },
+ {
+  "version": "0.2.8",
+  "address": "0xdCD90C7f6324cfa40d7169ef80b12031770B4325",
+  "source": "API_VERSION: constant(String[28]) = \"0.3.0\"\nfrom vyper.interfaces import ERC20\ninterface DetailedERC20:\ninterface Strategy:\ninterface GuestList:\nname: public(String[64])\nsymbol: public(String[32])\ndecimals: public(uint256)\nbalanceOf: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ntotalSupply: public(uint256)\ntoken: public(ERC20)\ngovernance: public(address)\nmanagement: public(address)\nguardian: public(address)\npendingGovernance: address\nguestList: public(GuestList)\nstruct StrategyParams:\n    performanceFee: uint256\n    activation: uint256\n    debtRatio: uint256\n    rateLimit: uint256\n    lastReport: uint256\n    totalDebt: uint256\n    totalGain: uint256\n    totalLoss: uint256\nstrategies: public(HashMap[address, StrategyParams])\nMAXIMUM_STRATEGIES: constant(uint256) = 20\nwithdrawalQueue: public(address[MAXIMUM_STRATEGIES])\nemergencyShutdown: public(bool)\ndepositLimit: public(uint256)\ndebtRatio: public(uint256)\ntotalDebt: public(uint256)\nlastReport: public(uint256)\nactivation: public(uint256)\nrewards: public(address)\nmanagementFee: public(uint256)\nperformanceFee: public(uint256)\nMAX_BPS: constant(uint256) = 10_000\nSECS_PER_YEAR: constant(uint256) = 31_557_600\nnonces: public(HashMap[address, uint256])\nDOMAIN_SEPARATOR: public(bytes32)\n@nonreentrant(\"withdraw\")\n",
+  "reads": [
+   {
+    "path": "decimals",
+    "slot": "0x2",
+    "preimages": []
+   },
+   {
+    "path": "balanceOf[0x2222222222222222222222222222222222222222]",
+    "slot": "0xc8adbd96072ab6f4251c7144308b07d9d656a7e1a9adf511d5bd4cd9e51c805",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000030000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0xcdbf3dbae3afc3ab3d38b1f87e7135a53524dcd3a35002ce0e3e888094c1d255",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000040000000000000000000000002222222222222222222222222222222222222222",
+     "0x84cb70d67d172aec83ac333e860137a9db8b8d55ecea1d746014823efead64710000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "totalSupply",
+    "slot": "0x5",
+    "preimages": []
+   },
+   {
+    "path": "token",
+    "slot": "0x6",
+    "preimages": []
+   },
+   {
+    "path": "governance",
+    "slot": "0x7",
+    "preimages": []
+   },
+   {
+    "path": "management",
+    "slot": "0x8",
+    "preimages": []
+   },
+   {
+    "path": "guardian",
+    "slot": "0x9",
+    "preimages": []
+   },
+   {
+    "path": "guestList",
+    "slot": "0xb",
+    "preimages": []
+   },
+   {
+    "path": "strategies[0x2222222222222222222222222222222222222222].performanceFee",
+    "slot": "0xbb67aeaf2c0cd202d814d4b3620ad8452c522931428a8c5062cfc2565acf5764",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000002222222222222222222222222222222222222222",
+     "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c180"
+    ]
+   },
+   {
+    "path": "withdrawalQueue[1]",
+    "slot": "0xd7b6990105719101dabeb77144f2a3385c8033acd3af97e9423a695e81ad1eb6",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000d"
+    ]
+   },
+   {
+    "path": "emergencyShutdown",
+    "slot": "0xe",
+    "preimages": []
+   },
+   {
+    "path": "depositLimit",
+    "slot": "0xf",
+    "preimages": []
+   },
+   {
+    "path": "debtRatio",
+    "slot": "0x10",
+    "preimages": []
+   },
+   {
+    "path": "totalDebt",
+    "slot": "0x11",
+    "preimages": []
+   },
+   {
+    "path": "lastReport",
+    "slot": "0x12",
+    "preimages": []
+   },
+   {
+    "path": "activation",
+    "slot": "0x13",
+    "preimages": []
+   },
+   {
+    "path": "rewards",
+    "slot": "0x14",
+    "preimages": []
+   },
+   {
+    "path": "managementFee",
+    "slot": "0x15",
+    "preimages": []
+   },
+   {
+    "path": "performanceFee",
+    "slot": "0x16",
+    "preimages": []
+   },
+   {
+    "path": "nonces[0x2222222222222222222222222222222222222222]",
+    "slot": "0x6a0f50347f61b30685b5e5c738d8bc1c0cb3995a2d4fc0deb59b1bc2d5015416",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000170000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "DOMAIN_SEPARATOR",
+    "slot": "0x18",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.2.11",
+  "address": "0xA696a63cc78DfFa1a63E9E50587C197387FF6C7E",
+  "source": "API_VERSION: constant(String[28]) = \"0.3.5\"\nfrom vyper.interfaces import ERC20\ninterface DetailedERC20:\ninterface Strategy:\ninterface GuestList:\nname: public(String[64])\nsymbol: public(String[32])\ndecimals: public(uint256)\nprecisionFactor: public(uint256)\nbalanceOf: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ntotalSupply: public(uint256)\ntoken: public(ERC20)\ngovernance: public(address)\nmanagement: public(address)\nguardian: public(address)\npendingGovernance: address\nguestList: public(GuestList)\nstruct StrategyParams:\n    performanceFee: uint256\n    activation: uint256\n    debtRatio: uint256\n    minDebtPerHarvest: uint256\n    maxDebtPerHarvest: uint256\n    lastReport: uint256\n    totalDebt: uint256\n    totalGain: uint256\n    totalLoss: uint256\nstrategies: public(HashMap[address, StrategyParams])\nMAXIMUM_STRATEGIES: constant(uint256) = 20\nDEGREDATION_COEFFICIENT: constant(uint256) = 10 ** 18\nwithdrawalQueue: public(address[MAXIMUM_STRATEGIES])\nemergencyShutdown: public(bool)\ndepositLimit: public(uint256)\ndebtRatio: public(uint256)\ntotalDebt: public(uint256)\nlastReport: public(uint256)\nactivation: public(uint256)\nlockedProfit: public(uint256)\nlockedProfitDegration: public(uint256)\nrewards: public(address)\nmanagementFee: public(uint256)\nperformanceFee: public(uint256)\nMAX_BPS: constant(uint256) = 10_000\nSECS_PER_YEAR: constant(uint256) = 31_556_952\nnonces: public(HashMap[address, uint256])\nDOMAIN_SEPARATOR: public(bytes32)\n@nonreentrant(\"withdraw\")\n@nonreentrant(\"withdraw\")\n",
+  "reads": [
+   {
+    "path": "decimals",
+    "slot": "0x2",
+    "preimages": []
+   },
+   {
+    "path": "precisionFactor",
+    "slot": "0x3",
+    "preimages": []
+   },
+   {
+    "path": "balanceOf[0x2222222222222222222222222222222222222222]",
+    "slot": "0x84cb70d67d172aec83ac333e860137a9db8b8d55ecea1d746014823efead6471",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000040000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0x7125afcdba0af7b0d29efd6f6df6c36e0b0aa2feb7a0d3b488aca15aec09b9d8",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000050000000000000000000000002222222222222222222222222222222222222222",
+     "0xabe9a45ce5d98e150389e06e863cb558d97d083d109a30b19b212c3899412a640000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "totalSupply",
+    "slot": "0x6",
+    "preimages": []
+   },
+   {
+    "path": "token",
+    "slot": "0x7",
+    "preimages": []
+   },
+   {
+    "path": "governance",
+    "slot": "0x8",
+    "preimages": []
+   },
+   {
+    "path": "management",
+    "slot": "0x9",
+    "preimages": []
+   },
+   {
+    "path": "guardian",
+    "slot": "0xa",
+    "preimages": []
+   },
+   {
+    "path": "guestList",
+    "slot": "0xc",
+    "preimages": []
+   },
+   {
+    "path": "strategies[0x2222222222222222222222222222222222222222].performanceFee",
+    "slot": "0x341445f08d0b3844f54444558d65afd38a3a7150c87923640e00affb40b5d2b6",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000d0000000000000000000000002222222222222222222222222222222222222222",
+     "0xbf2a0d4a57e6b3eba408c818c4debc0a1198f68c48477d5a45abc440f6d05b5d"
+    ]
+   },
+   {
+    "path": "withdrawalQueue[1]",
+    "slot": "0xbb7b4a454dc3493923482f07822329ed19e8244eff582cc204f8554c3620c3fe",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000e"
+    ]
+   },
+   {
+    "path": "emergencyShutdown",
+    "slot": "0xf",
+    "preimages": []
+   },
+   {
+    "path": "depositLimit",
+    "slot": "0x10",
+    "preimages": []
+   },
+   {
+    "path": "debtRatio",
+    "slot": "0x11",
+    "preimages": []
+   },
+   {
+    "path": "totalDebt",
+    "slot": "0x12",
+    "preimages": []
+   },
+   {
+    "path": "lastReport",
+    "slot": "0x13",
+    "preimages": []
+   },
+   {
+    "path": "activation",
+    "slot": "0x14",
+    "preimages": []
+   },
+   {
+    "path": "lockedProfit",
+    "slot": "0x15",
+    "preimages": []
+   },
+   {
+    "path": "lockedProfitDegration",
+    "slot": "0x16",
+    "preimages": []
+   },
+   {
+    "path": "rewards",
+    "slot": "0x17",
+    "preimages": []
+   },
+   {
+    "path": "managementFee",
+    "slot": "0x18",
+    "preimages": []
+   },
+   {
+    "path": "performanceFee",
+    "slot": "0x19",
+    "preimages": []
+   },
+   {
+    "path": "nonces[0x2222222222222222222222222222222222222222]",
+    "slot": "0x3fef93b79f9cc4102a79a01c1dd63234a647883ce9da2989e1dac446d4e19ca1",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000001a0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "DOMAIN_SEPARATOR",
+    "slot": "0x1b",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.2.12",
+  "address": "0xc4AD29ba4B3c580e6D59105FFf484999997675Ff",
+  "source": "from vyper.interfaces import ERC20\ninterface Curve:\nname: public(String[64])\nsymbol: public(String[32])\nbalanceOf: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ntotalSupply: public(uint256)\nminter: public(address)\n",
+  "reads": [
+   {
+    "path": "balanceOf[0x2222222222222222222222222222222222222222]",
+    "slot": "0x9f246bf678fa6690b84bc84ff352c297f0a43c8b9d76c6912a8b86db6d6531a8",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000020000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0xadc939244da619f5ee7508c18e125cee4b2c33e7c2537acf6695bd3def024c2f",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000030000000000000000000000002222222222222222222222222222222222222222",
+     "0x0c8adbd96072ab6f4251c7144308b07d9d656a7e1a9adf511d5bd4cd9e51c8050000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "totalSupply",
+    "slot": "0x4",
+    "preimages": []
+   },
+   {
+    "path": "minter",
+    "slot": "0x5",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.2.15",
+  "address": "0x5aE854b098727a9f1603A1E21c50D52DC834D846",
+  "source": "from vyper.interfaces import ERC20\ninterface CRV20:\ninterface Controller:\ninterface Minter:\ninterface VotingEscrow:\ninterface VotingEscrowBoost:\ninterface ERC20Extended:\ninterface Factory:\nstruct Reward:\n    token: address\n    distributor: address\n    period_finish: uint256\n    rate: uint256\n    last_update: uint256\n    integral: uint256\nMAX_REWARDS: constant(uint256) = 8\nTOKENLESS_PRODUCTION: constant(uint256) = 40\nWEEK: constant(uint256) = 604800\nCLAIM_FREQUENCY: constant(uint256) = 3600\nMINTER: constant(address) = 0xd061D61a4d941c39E5453435B6345Dc261C2fcE0\nCRV: constant(address) = 0xD533a949740bb3306d119CC777fa900bA034cd52\nVOTING_ESCROW: constant(address) = 0x5f3b5DfEb7B28CDbD7FAba78963EE202a494e2A2\nGAUGE_CONTROLLER: constant(address) = 0x2F50D538606Fa9EDD2B11E2446BEb18C9D5846bB\nVEBOOST_PROXY: constant(address) = 0x8E0c00ed546602fD9927DF742bbAbF726D5B0d16\nlp_token: public(address)\nfuture_epoch_time: public(uint256)\nbalanceOf: public(HashMap[address, uint256])\ntotalSupply: public(uint256)\nallowance: public(HashMap[address, HashMap[address, uint256]])\nname: public(String[64])\nsymbol: public(String[32])\nworking_balances: public(HashMap[address, uint256])\nworking_supply: public(uint256)\nperiod: public(int128)\nperiod_timestamp: public(uint256[100000000000000000000000000000])\nintegrate_inv_supply: public(uint256[100000000000000000000000000000])\nintegrate_inv_supply_of: public(HashMap[address, uint256])\nintegrate_checkpoint_of: public(HashMap[address, uint256])\nintegrate_fraction: public(HashMap[address, uint256])\ninflation_rate: public(uint256)\nreward_count: public(uint256)\nreward_tokens: public(address[MAX_REWARDS])\nreward_data: public(HashMap[address, Reward])\nrewards_receiver: public(HashMap[address, address])\nreward_integral_for: public(HashMap[address, HashMap[address, uint256]])\nclaim_data: HashMap[address, HashMap[address, uint256]]\nis_killed: public(bool)\nfactory: public(address)\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant(\"lock\")\n",
+  "reads": [
+   {
+    "path": "lp_token",
+    "slot": "0x6",
+    "preimages": []
+   },
+   {
+    "path": "future_epoch_time",
+    "slot": "0x7",
+    "preimages": []
+   },
+   {
+    "path": "balanceOf[0x2222222222222222222222222222222222222222]",
+    "slot": "0x4d481f9952ba07b2413e12f55ad773aee127e016b2798c50005c3e711d691815",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000080000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "totalSupply",
+    "slot": "0x9",
+    "preimages": []
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0x370ebe9067448163b731eeebcbaf5de40dfd101f459b83e3bcfdacfbb1501ced",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000002222222222222222222222222222222222222222",
+     "0x4ef18a8e6e0a0f0775859a5b7f734237952337be3f5717bcfe7f85e4ac7879e40000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "working_balances[0x2222222222222222222222222222222222222222]",
+    "slot": "0x5e028d008d8a609bf3b4468f70b15f1ba6e26dd2124eafa94bc509507e8a95d0",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000120000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "working_supply",
+    "slot": "0x13",
+    "preimages": []
+   },
+   {
+    "path": "period",
+    "slot": "0x14",
+    "preimages": []
+   },
+   {
+    "path": "period_timestamp[1]",
+    "slot": "0x16",
+    "preimages": []
+   },
+   {
+    "path": "integrate_inv_supply[1]",
+    "slot": "0x1431e0fae6d72100000000016",
+    "preimages": []
+   },
+   {
+    "path": "integrate_inv_supply_of[0x2222222222222222222222222222222222222222]",
+    "slot": "0xb72af638dd30c4aa2df2e37d36d62363c9c69efecb213ff5644f6b79cc4ca591",
+    "preimages": [
+     "0x0000000000000000000000000000000000000002863c1f5cdae42000000000150000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "integrate_checkpoint_of[0x2222222222222222222222222222222222222222]",
+    "slot": "0xcaa146e231eda16b22094d6a818764ffca8ffe832ba847583cbd1484a0c4ad54",
+    "preimages": [
+     "0x0000000000000000000000000000000000000002863c1f5cdae42000000000160000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "integrate_fraction[0x2222222222222222222222222222222222222222]",
+    "slot": "0x2e7875ebcaee1c30d08d752dbf6817c7183aae924e0b8ae1b4696ffc7609f51d",
+    "preimages": [
+     "0x0000000000000000000000000000000000000002863c1f5cdae42000000000170000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "inflation_rate",
+    "slot": "0x2863c1f5cdae4200000000018",
+    "preimages": []
+   },
+   {
+    "path": "reward_count",
+    "slot": "0x2863c1f5cdae4200000000019",
+    "preimages": []
+   },
+   {
+    "path": "reward_tokens[1]",
+    "slot": "0x2863c1f5cdae420000000001b",
+    "preimages": []
+   },
+   {
+    "path": "reward_data[0x2222222222222222222222222222222222222222].token",
+    "slot": "0xeac7e302cdf80cf5295aaf70023b35a2fa9ad113241244407c91906d731aaec6",
+    "preimages": [
+     "0x0000000000000000000000000000000000000002863c1f5cdae42000000000220000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "rewards_receiver[0x2222222222222222222222222222222222222222]",
+    "slot": "0xefe041d2216e3115775b7e3b6026acec5e1c93e6bf2dfbf7130c4a02fe34e1d8",
+    "preimages": [
+     "0x0000000000000000000000000000000000000002863c1f5cdae42000000000230000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "reward_integral_for[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0xaf79f4a6f9d7658d42f0a7f2e96ddb720c0e7e1cf03356fbf2790bd48698f698",
+    "preimages": [
+     "0x0000000000000000000000000000000000000002863c1f5cdae42000000000240000000000000000000000002222222222222222222222222222222222222222",
+     "0x2a81288361ba4c0a91878ae554d3ac81ef42def1ea63319f06ec8910669d6bb10000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "is_killed",
+    "slot": "0x2863c1f5cdae4200000000026",
+    "preimages": []
+   },
+   {
+    "path": "factory",
+    "slot": "0x2863c1f5cdae4200000000027",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.3.0",
+  "address": "0xEd4064f376cB8d68F770FB1Ff088a3d0F3FF5c4d",
+  "source": "from vyper.interfaces import ERC20\ninterface Curve:\nname: public(String[64])\nsymbol: public(String[32])\nbalanceOf: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ntotalSupply: public(uint256)\nminter: public(address)\n",
+  "reads": [
+   {
+    "path": "balanceOf[0x2222222222222222222222222222222222222222]",
+    "slot": "0xabe9a45ce5d98e150389e06e863cb558d97d083d109a30b19b212c3899412a64",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000050000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0xe5de7252650d8dd68f3169189f45f5a87983e7ccc00855df260ab0dbfde0326",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000060000000000000000000000002222222222222222222222222222222222222222",
+     "0x609305e379cf1d5ea6010860f3cec80b8428a1153dc5a08b11017a72163ae10b0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "totalSupply",
+    "slot": "0x7",
+    "preimages": []
+   },
+   {
+    "path": "minter",
+    "slot": "0x8",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.3.1",
+  "address": "0x3b8cA519122CdD8efb272b0D3085453404B25bD0",
+  "source": "from vyper.interfaces import ERC20\ninterface TokenAdmin:\ninterface Controller:\ninterface ERC20Extended:\ninterface ERC1271:\ninterface Minter:\ninterface VotingEscrow:\ninterface VotingEscrowBoost:\nstruct Reward:\n    token: address\n    distributor: address\n    period_finish: uint256\n    rate: uint256\n    last_update: uint256\n    integral: uint256\nCLAIM_FREQUENCY: constant(uint256) = 3600\nMAX_REWARDS: constant(uint256) = 8\nTOKENLESS_PRODUCTION: constant(uint256) = 40\nWEEK: constant(uint256) = 604800\nERC1271_MAGIC_VAL: constant(bytes32) = 0x1626ba7e00000000000000000000000000000000000000000000000000000000\nVERSION: constant(String[8]) = \"v5.0.0\"\nBAL_TOKEN_ADMIN: immutable(address)\nBAL_VAULT: immutable(address)\nAUTHORIZER_ADAPTOR: immutable(address)\nGAUGE_CONTROLLER: immutable(address)\nMINTER: immutable(address)\nVOTING_ESCROW: immutable(address)\nVEBOOST_PROXY: immutable(address)\nbalanceOf: public(HashMap[address, uint256])\ntotalSupply: public(uint256)\n_allowance: HashMap[address, HashMap[address, uint256]]\nname: public(String[64])\nsymbol: public(String[40])\nDOMAIN_SEPARATOR: public(bytes32)\nnonces: public(HashMap[address, uint256])\nlp_token: public(address)\nis_killed: public(bool)\ninflation_params: uint256\nreward_count: public(uint256)\nreward_data: public(HashMap[address, Reward])\nrewards_receiver: public(HashMap[address, address])\nreward_integral_for: public(HashMap[address, HashMap[address, uint256]])\nclaim_data: HashMap[address, HashMap[address, uint256]]\nworking_balances: public(HashMap[address, uint256])\nworking_supply: public(uint256)\nintegrate_inv_supply_of: public(HashMap[address, uint256])\nintegrate_checkpoint_of: public(HashMap[address, uint256])\nintegrate_fraction: public(HashMap[address, uint256])\nperiod: public(int128)\nreward_tokens: public(address[MAX_REWARDS])\nperiod_timestamp: public(uint256[100000000000000000000000000000])\nintegrate_inv_supply: public(uint256[100000000000000000000000000000])\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant(\"lock\")\n",
+  "reads": [
+   {
+    "path": "balanceOf[0x2222222222222222222222222222222222222222]",
+    "slot": "0x589892b2e661d5aaf70ac5ffe3f590b1da3ad25a75dd986d12ef90e4d0457370",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "totalSupply",
+    "slot": "0x2",
+    "preimages": []
+   },
+   {
+    "path": "DOMAIN_SEPARATOR",
+    "slot": "0xa",
+    "preimages": []
+   },
+   {
+    "path": "nonces[0x2222222222222222222222222222222222222222]",
+    "slot": "0xc491c91db9e64165c913c1807e82fd5d9e612d44266df956494bc20e2263ca87",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000b0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "lp_token",
+    "slot": "0xc",
+    "preimages": []
+   },
+   {
+    "path": "is_killed",
+    "slot": "0xd",
+    "preimages": []
+   },
+   {
+    "path": "reward_count",
+    "slot": "0xf",
+    "preimages": []
+   },
+   {
+    "path": "reward_data[0x2222222222222222222222222222222222222222].token",
+    "slot": "0xc2df2fa2152e5e32907059de5cde051977f4d927f496c0bd7058bc7eb2ebdf1a",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000100000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "rewards_receiver[0x2222222222222222222222222222222222222222]",
+    "slot": "0xead3d7697acdea00a4d4589d4689edff8bd562a08332fd81490c4303730d338d",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000110000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "reward_integral_for[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0x867eceddd3f4d4ba8abee08a47247c10478b49fde00de80ddb6a4b17b6bc88dc",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000120000000000000000000000002222222222222222222222222222222222222222",
+     "0x5e028d008d8a609bf3b4468f70b15f1ba6e26dd2124eafa94bc509507e8a95d00000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "working_balances[0x2222222222222222222222222222222222222222]",
+    "slot": "0x8688a2fa356580092187e43d9ffe4235e10f417151f5057b0ae0dc1dc57379df",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000140000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "working_supply",
+    "slot": "0x15",
+    "preimages": []
+   },
+   {
+    "path": "integrate_inv_supply_of[0x2222222222222222222222222222222222222222]",
+    "slot": "0x67924849848a30b8142fc0dc02dd42720bfcf79187b62cee6cd48c05d8a859e6",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000160000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "integrate_checkpoint_of[0x2222222222222222222222222222222222222222]",
+    "slot": "0x6a0f50347f61b30685b5e5c738d8bc1c0cb3995a2d4fc0deb59b1bc2d5015416",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000170000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "integrate_fraction[0x2222222222222222222222222222222222222222]",
+    "slot": "0xe07f107b2caf2926f7a23d7f6d7eb272f1652cb97f6d106e0c390fc82f59cc8c",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000180000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "period",
+    "slot": "0x19",
+    "preimages": []
+   },
+   {
+    "path": "reward_tokens[1]",
+    "slot": "0x1b",
+    "preimages": []
+   },
+   {
+    "path": "period_timestamp[1]",
+    "slot": "0x23",
+    "preimages": []
+   },
+   {
+    "path": "integrate_inv_supply[1]",
+    "slot": "0x1431e0fae6d72100000000023",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.3.3",
+  "address": "0xfA6ebB3a62Dde486f87661D238B53BF6557d386A",
+  "source": "API_VERSION: constant(String[28]) = \"0.4.5\"\nfrom vyper.interfaces import ERC20\ninterface DetailedERC20:\ninterface Strategy:\nname: public(String[64])\nsymbol: public(String[32])\ndecimals: public(uint256)\nbalanceOf: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ntotalSupply: public(uint256)\ntoken: public(ERC20)\ngovernance: public(address)\nmanagement: public(address)\nguardian: public(address)\npendingGovernance: address\nstruct StrategyParams:\n    performanceFee: uint256\n    activation: uint256\n    debtRatio: uint256\n    minDebtPerHarvest: uint256\n    maxDebtPerHarvest: uint256\n    lastReport: uint256\n    totalDebt: uint256\n    totalGain: uint256\n    totalLoss: uint256\nstrategies: public(HashMap[address, StrategyParams])\nMAXIMUM_STRATEGIES: constant(uint256) = 20\nDEGRADATION_COEFFICIENT: constant(uint256) = 10 ** 18\nwithdrawalQueue: public(address[MAXIMUM_STRATEGIES])\nemergencyShutdown: public(bool)\ndepositLimit: public(uint256)\ndebtRatio: public(uint256)\ntotalIdle: public(uint256)\ntotalDebt: public(uint256)\nlastReport: public(uint256)\nactivation: public(uint256)\nlockedProfit: public(uint256)\nlockedProfitDegradation: public(uint256)\nrewards: public(address)\nmanagementFee: public(uint256)\nperformanceFee: public(uint256)\nMAX_BPS: constant(uint256) = 10_000\nSECS_PER_YEAR: constant(uint256) = 31_556_952\nnonces: public(HashMap[address, uint256])\n@nonreentrant(\"withdraw\")\n@nonreentrant(\"withdraw\")\n",
+  "reads": [
+   {
+    "path": "decimals",
+    "slot": "0x6",
+    "preimages": []
+   },
+   {
+    "path": "balanceOf[0x2222222222222222222222222222222222222222]",
+    "slot": "0x6af613ad4858c7a0a5980ebee4f57a59ab80416574bbe9e2e2a1487a82f6896",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000070000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0xec859763cb2cdfdf6fc39e34b8f7cd985108f8c1cddb472ae78ff1da6306782d",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000080000000000000000000000002222222222222222222222222222222222222222",
+     "0x4d481f9952ba07b2413e12f55ad773aee127e016b2798c50005c3e711d6918150000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "totalSupply",
+    "slot": "0x9",
+    "preimages": []
+   },
+   {
+    "path": "token",
+    "slot": "0xa",
+    "preimages": []
+   },
+   {
+    "path": "governance",
+    "slot": "0xb",
+    "preimages": []
+   },
+   {
+    "path": "management",
+    "slot": "0xc",
+    "preimages": []
+   },
+   {
+    "path": "guardian",
+    "slot": "0xd",
+    "preimages": []
+   },
+   {
+    "path": "strategies[0x2222222222222222222222222222222222222222].performanceFee",
+    "slot": "0x2409368a806a531cc9d6dae9084875856ea75f609d75942edb2f614b8bf5acf1",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000f0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "withdrawalQueue[1]",
+    "slot": "0x11",
+    "preimages": []
+   },
+   {
+    "path": "emergencyShutdown",
+    "slot": "0x24",
+    "preimages": []
+   },
+   {
+    "path": "depositLimit",
+    "slot": "0x25",
+    "preimages": []
+   },
+   {
+    "path": "debtRatio",
+    "slot": "0x26",
+    "preimages": []
+   },
+   {
+    "path": "totalIdle",
+    "slot": "0x27",
+    "preimages": []
+   },
+   {
+    "path": "totalDebt",
+    "slot": "0x28",
+    "preimages": []
+   },
+   {
+    "path": "lastReport",
+    "slot": "0x29",
+    "preimages": []
+   },
+   {
+    "path": "activation",
+    "slot": "0x2a",
+    "preimages": []
+   },
+   {
+    "path": "lockedProfit",
+    "slot": "0x2b",
+    "preimages": []
+   },
+   {
+    "path": "lockedProfitDegradation",
+    "slot": "0x2c",
+    "preimages": []
+   },
+   {
+    "path": "rewards",
+    "slot": "0x2d",
+    "preimages": []
+   },
+   {
+    "path": "managementFee",
+    "slot": "0x2e",
+    "preimages": []
+   },
+   {
+    "path": "performanceFee",
+    "slot": "0x2f",
+    "preimages": []
+   },
+   {
+    "path": "nonces[0x2222222222222222222222222222222222222222]",
+    "slot": "0xce2570ca591efa14e67533cd96cf6a9f4d56ce03375d18c634e9e5aa5ef1f69c",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000300000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   }
+  ]
+ },
+ {
+  "version": "0.3.7",
+  "address": "0x67fe41A94e779CcFa22cff02cc2957DC9C0e4286",
+  "source": "from vyper.interfaces import ERC20\ninterface Factory:\ninterface ERC1271:\nN_COINS: constant(uint256) = 2\nN_COINS_128: constant(int128) = 2\nPRECISION: constant(uint256) = 10 ** 18\nADMIN_ACTIONS_DEADLINE_DT: constant(uint256) = 86400 * 3\nFEE_DENOMINATOR: constant(uint256) = 10 ** 10\nADMIN_FEE: constant(uint256) = 5000000000\nA_PRECISION: constant(uint256) = 100\nMAX_FEE: constant(uint256) = 5 * 10 ** 9\nMAX_A: constant(uint256) = 10 ** 6\nMAX_A_CHANGE: constant(uint256) = 10\nMIN_RAMP_TIME: constant(uint256) = 86400\nERC1271_MAGIC_VAL: constant(bytes32) = 0x1626ba7e00000000000000000000000000000000000000000000000000000000\nVERSION: constant(String[8]) = \"v6.0.1\"\nfactory: public(address)\ncoins: public(address[N_COINS])\nbalances: public(uint256[N_COINS])\nfee: public(uint256)\nfuture_fee: public(uint256)\nadmin_action_deadline: public(uint256)\ninitial_A: public(uint256)\nfuture_A: public(uint256)\ninitial_A_time: public(uint256)\nfuture_A_time: public(uint256)\nrate_multipliers: uint256[N_COINS]\nname: public(String[64])\nsymbol: public(String[32])\nbalanceOf: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ntotalSupply: public(uint256)\nDOMAIN_SEPARATOR: public(bytes32)\nnonces: public(HashMap[address, uint256])\nlast_prices_packed: uint256\nma_exp_time: public(uint256)\nma_last_time: public(uint256)\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n",
+  "reads": [
+   {
+    "path": "factory",
+    "slot": "0x1",
+    "preimages": []
+   },
+   {
+    "path": "coins[1]",
+    "slot": "0x3",
+    "preimages": []
+   },
+   {
+    "path": "balances[1]",
+    "slot": "0x5",
+    "preimages": []
+   },
+   {
+    "path": "fee",
+    "slot": "0x6",
+    "preimages": []
+   },
+   {
+    "path": "future_fee",
+    "slot": "0x7",
+    "preimages": []
+   },
+   {
+    "path": "admin_action_deadline",
+    "slot": "0x8",
+    "preimages": []
+   },
+   {
+    "path": "initial_A",
+    "slot": "0x9",
+    "preimages": []
+   },
+   {
+    "path": "future_A",
+    "slot": "0xa",
+    "preimages": []
+   },
+   {
+    "path": "initial_A_time",
+    "slot": "0xb",
+    "preimages": []
+   },
+   {
+    "path": "future_A_time",
+    "slot": "0xc",
+    "preimages": []
+   },
+   {
+    "path": "balanceOf[0x2222222222222222222222222222222222222222]",
+    "slot": "0x8688a2fa356580092187e43d9ffe4235e10f417151f5057b0ae0dc1dc57379df",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000140000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0x1cb730878afbe1ffff17da1ae34371c9d4e126ce1a642966096a54d05a12a453",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000150000000000000000000000002222222222222222222222222222222222222222",
+     "0xb050e66990c267f2717928c917084667ab2d33b5b6d89755467606f80a0ff1340000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "totalSupply",
+    "slot": "0x16",
+    "preimages": []
+   },
+   {
+    "path": "DOMAIN_SEPARATOR",
+    "slot": "0x17",
+    "preimages": []
+   },
+   {
+    "path": "nonces[0x2222222222222222222222222222222222222222]",
+    "slot": "0xe07f107b2caf2926f7a23d7f6d7eb272f1652cb97f6d106e0c390fc82f59cc8c",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000180000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "ma_exp_time",
+    "slot": "0x1a",
+    "preimages": []
+   },
+   {
+    "path": "ma_last_time",
+    "slot": "0x1b",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.3.9",
+  "address": "0x7F86Bf177Dd4F3494b841a37e810A34dD56c829B",
+  "source": "from vyper.interfaces import ERC20\ninterface Math:\ninterface WETH:\ninterface Factory:\ninterface Views:\nWETH20: public(immutable(address))\nN_COINS: constant(uint256) = 3\nPRECISION: constant(uint256) = 10**18\nA_MULTIPLIER: constant(uint256) = 10000\npacked_precisions: uint256\nMATH: public(immutable(Math))\ncoins: public(immutable(address[N_COINS]))\nfactory: public(address)\nprice_scale_packed: uint256\nprice_oracle_packed: uint256\nlast_prices_packed: uint256\nlast_prices_timestamp: public(uint256)\ninitial_A_gamma: public(uint256)\ninitial_A_gamma_time: public(uint256)\nfuture_A_gamma: public(uint256)\nfuture_A_gamma_time: public(uint256)\nbalances: public(uint256[N_COINS])\nD: public(uint256)\nxcp_profit: public(uint256)\nxcp_profit_a: public(uint256)\nvirtual_price: public(uint256)\npacked_rebalancing_params: public(uint256)\nfuture_packed_rebalancing_params: uint256\npacked_fee_params: public(uint256)\nfuture_packed_fee_params: uint256\nADMIN_FEE: public(constant(uint256)) = 5 * 10**9\nMIN_FEE: constant(uint256) = 5 * 10**5\nMAX_FEE: constant(uint256) = 10 * 10**9\nNOISE_FEE: constant(uint256) = 10**5\nadmin_actions_deadline: public(uint256)\nADMIN_ACTIONS_DELAY: constant(uint256) = 3 * 86400\nMIN_RAMP_TIME: constant(uint256) = 86400\nMIN_A: constant(uint256) = N_COINS**N_COINS * A_MULTIPLIER / 100\nMAX_A: constant(uint256) = 1000 * A_MULTIPLIER * N_COINS**N_COINS\nMAX_A_CHANGE: constant(uint256) = 10\nMIN_GAMMA: constant(uint256) = 10**10\nMAX_GAMMA: constant(uint256) = 5 * 10**16\nPRICE_SIZE: constant(uint128) = 256 / (N_COINS - 1)\nPRICE_MASK: constant(uint256) = 2**PRICE_SIZE - 1\nname: public(immutable(String[64]))\nsymbol: public(immutable(String[32]))\ndecimals: public(constant(uint8)) = 18\nversion: public(constant(String[8])) = \"v2.0.0\"\nbalanceOf: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ntotalSupply: public(uint256)\nnonces: public(HashMap[address, uint256])\nNAME_HASH: immutable(bytes32)\nCACHED_CHAIN_ID: immutable(uint256)\nsalt: public(immutable(bytes32))\nCACHED_DOMAIN_SEPARATOR: immutable(bytes32)\n@nonreentrant(\"lock\")\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant(\"lock\")\n@nonreentrant(\"lock\")\n@nonreentrant(\"lock\")\n@nonreentrant(\"lock\")\n@nonreentrant(\"lock\")\n@nonreentrant(\"lock\")\n@nonreentrant(\"lock\")\n@nonreentrant(\"lock\")\n",
+  "reads": [
+   {
+    "path": "factory",
+    "slot": "0x2",
+    "preimages": []
+   },
+   {
+    "path": "last_prices_timestamp",
+    "slot": "0x6",
+    "preimages": []
+   },
+   {
+    "path": "initial_A_gamma",
+    "slot": "0x7",
+    "preimages": []
+   },
+   {
+    "path": "initial_A_gamma_time",
+    "slot": "0x8",
+    "preimages": []
+   },
+   {
+    "path": "future_A_gamma",
+    "slot": "0x9",
+    "preimages": []
+   },
+   {
+    "path": "future_A_gamma_time",
+    "slot": "0xa",
+    "preimages": []
+   },
+   {
+    "path": "balances[1]",
+    "slot": "0xc",
+    "preimages": []
+   },
+   {
+    "path": "D",
+    "slot": "0xe",
+    "preimages": []
+   },
+   {
+    "path": "xcp_profit",
+    "slot": "0xf",
+    "preimages": []
+   },
+   {
+    "path": "xcp_profit_a",
+    "slot": "0x10",
+    "preimages": []
+   },
+   {
+    "path": "virtual_price",
+    "slot": "0x11",
+    "preimages": []
+   },
+   {
+    "path": "packed_rebalancing_params",
+    "slot": "0x12",
+    "preimages": []
+   },
+   {
+    "path": "packed_fee_params",
+    "slot": "0x14",
+    "preimages": []
+   },
+   {
+    "path": "admin_actions_deadline",
+    "slot": "0x16",
+    "preimages": []
+   },
+   {
+    "path": "balanceOf[0x2222222222222222222222222222222222222222]",
+    "slot": "0x6a0f50347f61b30685b5e5c738d8bc1c0cb3995a2d4fc0deb59b1bc2d5015416",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000170000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0x98157fcdde80d3d9b276423934b20e17c3e4f0e158ce490d652a82229bf430e",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000180000000000000000000000002222222222222222222222222222222222222222",
+     "0xe07f107b2caf2926f7a23d7f6d7eb272f1652cb97f6d106e0c390fc82f59cc8c0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "totalSupply",
+    "slot": "0x19",
+    "preimages": []
+   },
+   {
+    "path": "nonces[0x2222222222222222222222222222222222222222]",
+    "slot": "0x3fef93b79f9cc4102a79a01c1dd63234a647883ce9da2989e1dac446d4e19ca1",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000001a0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   }
+  ]
+ },
+ {
+  "version": "0.3.10",
+  "address": null,
+  "source": "# @version 0.3.10\nstruct Point:\n    x: uint256\n    y: address\ntotal: public(uint256)\nbalances: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ngrid: public(uint256[3])\nitems: public(DynArray[uint256, 5])\npoints: public(HashMap[address, Point])\nlabel: public(String[40])\nper: public(HashMap[address, DynArray[uint256, 5]])\ntail: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef poke():\n    self.total = 1\n",
+  "reads": [
+   {
+    "path": "total",
+    "slot": "0x1",
+    "preimages": []
+   },
+   {
+    "path": "balances[0x2222222222222222222222222222222222222222]",
+    "slot": "0x9f246bf678fa6690b84bc84ff352c297f0a43c8b9d76c6912a8b86db6d6531a8",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000020000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0xadc939244da619f5ee7508c18e125cee4b2c33e7c2537acf6695bd3def024c2f",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000030000000000000000000000002222222222222222222222222222222222222222",
+     "0x0c8adbd96072ab6f4251c7144308b07d9d656a7e1a9adf511d5bd4cd9e51c8050000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "grid[1]",
+    "slot": "0x5",
+    "preimages": []
+   },
+   {
+    "path": "points[0x2222222222222222222222222222222222222222].x",
+    "slot": "0xbf2a0d4a57e6b3eba408c818c4debc0a1198f68c48477d5a45abc440f6d05b5d",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000d0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "tail",
+    "slot": "0x12",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.4.0",
+  "address": null,
+  "source": "# pragma version 0.4.0\nstruct Point:\n    x: uint256\n    y: address\ntotal: public(uint256)\nbalances: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ngrid: public(uint256[3])\nitems: public(DynArray[uint256, 5])\npoints: public(HashMap[address, Point])\nlabel: public(String[40])\nper: public(HashMap[address, DynArray[uint256, 5]])\ntail: public(uint256)\n\n@external\n@nonreentrant\ndef poke():\n    self.total = 1\n",
+  "reads": [
+   {
+    "path": "total",
+    "slot": "0x0",
+    "preimages": []
+   },
+   {
+    "path": "balances[0x2222222222222222222222222222222222222222]",
+    "slot": "0x589892b2e661d5aaf70ac5ffe3f590b1da3ad25a75dd986d12ef90e4d0457370",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0x927cc0ec2eb26abc094a93e9d006369e30e51b80e545e40bb219b732fb6f43c6",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000020000000000000000000000002222222222222222222222222222222222222222",
+     "0x9f246bf678fa6690b84bc84ff352c297f0a43c8b9d76c6912a8b86db6d6531a80000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "grid[1]",
+    "slot": "0x4",
+    "preimages": []
+   },
+   {
+    "path": "points[0x2222222222222222222222222222222222222222].x",
+    "slot": "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c180",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "tail",
+    "slot": "0x11",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.4.1",
+  "address": null,
+  "source": "# pragma version 0.4.1\nstruct Point:\n    x: uint256\n    y: address\ntotal: public(uint256)\nbalances: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ngrid: public(uint256[3])\nitems: public(DynArray[uint256, 5])\npoints: public(HashMap[address, Point])\nlabel: public(String[40])\nper: public(HashMap[address, DynArray[uint256, 5]])\ntail: public(uint256)\n\n@external\n@nonreentrant\ndef poke():\n    self.total = 1\n",
+  "reads": [
+   {
+    "path": "total",
+    "slot": "0x0",
+    "preimages": []
+   },
+   {
+    "path": "balances[0x2222222222222222222222222222222222222222]",
+    "slot": "0x589892b2e661d5aaf70ac5ffe3f590b1da3ad25a75dd986d12ef90e4d0457370",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0x927cc0ec2eb26abc094a93e9d006369e30e51b80e545e40bb219b732fb6f43c6",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000020000000000000000000000002222222222222222222222222222222222222222",
+     "0x9f246bf678fa6690b84bc84ff352c297f0a43c8b9d76c6912a8b86db6d6531a80000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "grid[1]",
+    "slot": "0x4",
+    "preimages": []
+   },
+   {
+    "path": "points[0x2222222222222222222222222222222222222222].x",
+    "slot": "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c180",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "tail",
+    "slot": "0x11",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.4.2",
+  "address": null,
+  "source": "# pragma version 0.4.2\nstruct Point:\n    x: uint256\n    y: address\ntotal: public(uint256)\nbalances: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ngrid: public(uint256[3])\nitems: public(DynArray[uint256, 5])\npoints: public(HashMap[address, Point])\nlabel: public(String[40])\nper: public(HashMap[address, DynArray[uint256, 5]])\ntail: public(uint256)\n\n@external\n@nonreentrant\ndef poke():\n    self.total = 1\n",
+  "reads": [
+   {
+    "path": "total",
+    "slot": "0x0",
+    "preimages": []
+   },
+   {
+    "path": "balances[0x2222222222222222222222222222222222222222]",
+    "slot": "0x589892b2e661d5aaf70ac5ffe3f590b1da3ad25a75dd986d12ef90e4d0457370",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0x927cc0ec2eb26abc094a93e9d006369e30e51b80e545e40bb219b732fb6f43c6",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000020000000000000000000000002222222222222222222222222222222222222222",
+     "0x9f246bf678fa6690b84bc84ff352c297f0a43c8b9d76c6912a8b86db6d6531a80000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "grid[1]",
+    "slot": "0x4",
+    "preimages": []
+   },
+   {
+    "path": "points[0x2222222222222222222222222222222222222222].x",
+    "slot": "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c180",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "tail",
+    "slot": "0x11",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.4.3",
+  "address": null,
+  "source": "# pragma version 0.4.3\nstruct Point:\n    x: uint256\n    y: address\ntotal: public(uint256)\nbalances: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ngrid: public(uint256[3])\nitems: public(DynArray[uint256, 5])\npoints: public(HashMap[address, Point])\nlabel: public(String[40])\nper: public(HashMap[address, DynArray[uint256, 5]])\ntail: public(uint256)\n\n@external\n@nonreentrant\ndef poke():\n    self.total = 1\n",
+  "reads": [
+   {
+    "path": "total",
+    "slot": "0x0",
+    "preimages": []
+   },
+   {
+    "path": "balances[0x2222222222222222222222222222222222222222]",
+    "slot": "0x589892b2e661d5aaf70ac5ffe3f590b1da3ad25a75dd986d12ef90e4d0457370",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0x927cc0ec2eb26abc094a93e9d006369e30e51b80e545e40bb219b732fb6f43c6",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000020000000000000000000000002222222222222222222222222222222222222222",
+     "0x9f246bf678fa6690b84bc84ff352c297f0a43c8b9d76c6912a8b86db6d6531a80000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "grid[1]",
+    "slot": "0x4",
+    "preimages": []
+   },
+   {
+    "path": "points[0x2222222222222222222222222222222222222222].x",
+    "slot": "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c180",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "tail",
+    "slot": "0x11",
+    "preimages": []
+   }
+  ]
+ }
+]

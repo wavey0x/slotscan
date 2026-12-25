@@ -24,6 +24,22 @@ class RPCError(SlotScanError):
         super().__init__(f"RPC {method} failed: {error}")
 
 
+class ExecutionFailedError(SlotScanError):
+    """Raised when a call ran but the contract reverted or halted."""
+
+
+class UnsupportedChainError(SlotScanError):
+    """Raised when no RPC endpoint is configured for a chain."""
+
+    def __init__(self, chain_id: int):
+        self.chain_id = chain_id
+        super().__init__(f"Chain {chain_id} is not supported")
+
+
+class InvalidBlockError(SlotScanError):
+    """Raised when a request does not identify one existing block."""
+
+
 class VerificationProviderError(SlotScanError):
     """Raised when source verification providers fail inconclusively."""
 

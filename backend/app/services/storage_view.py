@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 import re
 from typing import Any
@@ -9,7 +10,8 @@ from typing import Any
 from web3 import Web3
 
 from app.config import Settings
-from app.models.domain import ContractMetadata, StorageLayout
+from app.models.domain import ContractMetadata
+from app.models.errors import InvalidBlockError, RPCError
 from app.services.compiled_layout import (
     CompiledLayout,
     CompiledType,
@@ -17,7 +19,6 @@ from app.services.compiled_layout import (
     compile_layout,
 )
 from app.services.decoder import TypeDecoder
-from app.services.layout import LayoutParser
 from app.services.resolver import ContractResolver
 from app.services.storage import (
     StorageReader,
@@ -27,8 +28,13 @@ from app.services.storage import (
 from app.services.storage_query import (
     StorageQueryEngine,
     StorageQueryError,
+    wire_decoded,
 )
-from app.services.web3_provider import StorageAttempt, Web3Provider
+from app.services.web3_provider import (
+    SharedCodeReader,
+    StorageAttempt,
+    Web3Provider,
+)
 
 
 @dataclass(frozen=True)
@@ -39,16 +45,47 @@ class StorageContext:
     layout_status: str
 
 
-def _wire_decoded(value: Any) -> Any:
-    if isinstance(value, bool) or value is None:
-        return value
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, list):
-        return [_wire_decoded(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _wire_decoded(item) for key, item in value.items()}
-    return value
+class RecentLayouts:
+    """Remember the layouts behind recently served pages.
+
+    A typed query names the exact block hash its page was read at. Code and
+    proxy state at a block hash never change, so the layout is still right and
+    the query needs only its own storage read.
+    """
+
+    def __init__(self, max_entries: int = 64):
+        self._max_entries = max_entries
+        self._entries: OrderedDict[
+            tuple[int, str, str],
+            tuple[StorageAttempt, CompiledLayout],
+        ] = OrderedDict()
+
+    @staticmethod
+    def _key(chain_id: int, address: str, block_hash: str) -> tuple[int, str, str]:
+        return chain_id, address.lower(), block_hash.lower()
+
+    def put(
+        self, address: str, attempt: StorageAttempt, layout: CompiledLayout
+    ) -> None:
+        block = attempt.block_ref
+        key = self._key(block.chain_id, address, block.hash)
+        self._entries[key] = (attempt, layout)
+        self._entries.move_to_end(key)
+        if len(self._entries) > self._max_entries:
+            self._entries.popitem(last=False)
+
+    def get(
+        self, chain_id: int, address: str, number: int, block_hash: str
+    ) -> tuple[StorageAttempt, CompiledLayout] | None:
+        key = self._key(chain_id, address, block_hash)
+        entry = self._entries.get(key)
+        if entry is None or entry[0].block_ref.number != number:
+            return None
+        self._entries.move_to_end(key)
+        return entry
+
+    def discard(self, chain_id: int, address: str, block_hash: str) -> None:
+        self._entries.pop(self._key(chain_id, address, block_hash), None)
 
 
 def _hashed_array_root(slot: int) -> int:
@@ -118,19 +155,19 @@ class StorageViewService:
         self,
         web3_provider: Web3Provider,
         resolver: ContractResolver,
-        layout_parser: LayoutParser,
         settings: Settings,
         decoder: TypeDecoder,
+        recent_layouts: RecentLayouts,
     ):
         self.web3_provider = web3_provider
         self.resolver = resolver
-        self.layout_parser = layout_parser
         self.settings = settings
         self.decoder = decoder
+        self.recent_layouts = recent_layouts
 
     def _attempt_resolver(self, attempt: StorageAttempt) -> ContractResolver:
         return ContractResolver(
-            web3_provider=attempt,
+            web3_provider=SharedCodeReader(attempt),
             settings=self.resolver.settings,
             verification_service=self.resolver.verification_service,
             source_cache_repo=self.resolver.source_cache_repo,
@@ -138,50 +175,6 @@ class StorageViewService:
             layout_parser=self.resolver.layout_parser,
             compiler_artifact_repo=self.resolver.compiler_artifact_repo,
             use_binding_cache=False,
-        )
-
-    async def _resolve_source_layout(
-        self,
-        metadata: ContractMetadata,
-    ) -> StorageLayout | None:
-        layout = metadata.storage_layout
-        if isinstance(layout, dict):
-            try:
-                return StorageLayout.from_dict(layout)
-            except Exception:
-                return None
-        if isinstance(layout, StorageLayout):
-            return layout
-        if not (
-            metadata.is_verified
-            and metadata.sources
-            and metadata.name
-            and metadata.compiler_version
-        ):
-            return None
-
-        target = metadata.compilation_target or {}
-        entry_source = next(iter(target)) if len(target) == 1 else None
-        if any(filename.endswith(".vy") for filename in metadata.sources):
-            return await self.layout_parser.parse_vyper(
-                contract_name=metadata.name,
-                sources=metadata.sources,
-                compiler_version=metadata.compiler_version,
-                entry_source=entry_source,
-                compiler_artifact_repo=self.resolver.compiler_artifact_repo,
-            )
-
-        contract_fqname = None
-        if entry_source:
-            contract_fqname = f"{entry_source}:{target[entry_source]}"
-        return await self.layout_parser.parse(
-            contract_name=metadata.name,
-            sources=metadata.sources,
-            compiler_version=metadata.compiler_version,
-            compiler_settings=metadata.compiler_settings,
-            metadata_settings=metadata.compiler_settings,
-            contract_fqname=contract_fqname,
-            compiler_artifact_repo=self.resolver.compiler_artifact_repo,
         )
 
     async def prepare(
@@ -206,7 +199,7 @@ class StorageViewService:
                 number,
                 block_hash,
             )
-        except ValueError as exc:
+        except InvalidBlockError as exc:
             raise StorageQueryError("INVALID_BLOCK_REF", str(exc)) from exc
         return await self.prepare_on_attempt(attempt, address)
 
@@ -221,7 +214,7 @@ class StorageViewService:
             address,
             block_number=attempt.block_ref.number,
         )
-        source_layout = await self._resolve_source_layout(metadata)
+        source_layout = metadata.storage_layout
         if source_layout is None:
             return StorageContext(
                 attempt=attempt,
@@ -240,6 +233,7 @@ class StorageViewService:
                 layout=None,
                 layout_status="unsupported",
             )
+        self.recent_layouts.put(address, attempt, compiled)
         return StorageContext(
             attempt=attempt,
             metadata=metadata,
@@ -446,7 +440,7 @@ class StorageViewService:
                     except Exception:
                         pass
                     else:
-                        base["value_decoded"] = _wire_decoded(decoded.decoded)
+                        base["value_decoded"] = wire_decoded(decoded.decoded)
                 elif projection_status == "pending_dynamic":
                     raw_word = word_values[projection.slot]
                     base["value_encoded"] = raw_word
@@ -462,7 +456,7 @@ class StorageViewService:
                     except Exception:
                         pass
                     else:
-                        base["value_decoded"] = _wire_decoded(decoded.decoded)
+                        base["value_decoded"] = wire_decoded(decoded.decoded)
                 items.append(base)
             values_wire = {
                 "status": "ok",
@@ -523,13 +517,19 @@ class StorageViewService:
                 "A mapping key or array index is required",
             )
 
-        context = await self.prepare_exact(
-            chain_id,
-            checksum_address,
-            block_number,
-            block_hash,
+        recent = self.recent_layouts.get(
+            chain_id, checksum_address, block_number, block_hash
         )
-        layout = context.layout
+        if recent is not None:
+            attempt, layout = recent
+        else:
+            context = await self.prepare_exact(
+                chain_id,
+                checksum_address,
+                block_number,
+                block_hash,
+            )
+            attempt, layout = context.attempt, context.layout
         if layout is None:
             raise StorageQueryError(
                 "UNSUPPORTED_LAYOUT",
@@ -548,11 +548,16 @@ class StorageViewService:
             )
         engine = StorageQueryEngine(
             layout=layout,
-            reader=StorageReader(context.attempt),
+            reader=StorageReader(attempt),
             decoder=self.decoder,
             max_words=min(256, self.settings.max_slots_per_contract),
             chain_id=chain_id,
             address=checksum_address,
-            block_ref=context.attempt.block_ref,
+            block_ref=attempt.block_ref,
         )
-        return await engine.query(declaration, steps)
+        try:
+            return await engine.query(declaration, steps)
+        except RPCError:
+            # The block may have been reorganized away. Check it next time.
+            self.recent_layouts.discard(chain_id, checksum_address, block_hash)
+            raise

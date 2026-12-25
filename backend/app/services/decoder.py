@@ -1,412 +1,164 @@
-"""Type decoder for converting raw storage values to Solidity types."""
+"""Convert raw storage words to typed values."""
 
-import logging
-import re
-from typing import Any, Optional
+from decimal import Context, Decimal
+from typing import Any
 
 from web3 import Web3
 
-from app.models.domain import DecodedValue, StorageType, StorageVariable
-from app.services.storage_rules import synthesize_storage_type
+from app.models.domain import DecodedValue, StorageType, StorageWord
+from app.services.storage_rules import scalar_type
 
-logger = logging.getLogger(__name__)
+
+def _word_bytes(value: str) -> bytes:
+    return bytes.fromhex(value.removeprefix("0x")).rjust(32, b"\x00")
 
 
 class TypeDecoder:
-    """Decodes raw storage slot values to typed Python values."""
-
-    def __init__(self, type_registry: Optional[dict[str, StorageType]] = None):
-        # Registry state is instance-local. The old class attribute leaked one
-        # contract's types into every request using the singleton decoder.
-        self._type_registry: dict[str, StorageType] = dict(type_registry or {})
-
-    def bound(self, types: dict[str, StorageType]) -> "TypeDecoder":
-        """Return an immutable-by-convention decoder for one layout."""
-        return TypeDecoder(types)
+    """Decode raw storage words using their declared types."""
 
     def decode(
         self,
         raw_value: bytes,
         type_info: StorageType,
         offset: int = 0,
-        slot_offset: int = 0,
+        size: int | None = None,
     ) -> DecodedValue:
-        """
-        Decode a raw slot value using type information.
-
-        Storage is right-aligned, so offset specifies byte position from the right.
-        """
-        # Ensure 32 bytes
-        if len(raw_value) < 32:
-            raw_value = raw_value.rjust(32, b"\x00")
-
-        # Extract relevant bytes based on offset and size
-        size = type_info.num_bytes or 32
-        start = 32 - offset - size
-        end = 32 - offset
-        relevant_bytes = raw_value[start:end]
-
-        # For structs with members, use generic struct decoding
-        # Skip array types - their base slots store length, not struct data
-        is_array_type = "[]" in (type_info.label or "").lower() or type_info.encoding == "dynamic_array"
-        if not is_array_type and type_info.members:
-            struct_result = self._decode_generic_struct(raw_value, type_info, slot_offset)
-            if struct_result is not None:
-                return DecodedValue(
-                    raw="0x" + raw_value.hex(),
-                    decoded=struct_result,
-                    type_label=type_info.label,
-                )
-
-        # Decode based on type
-        decoded = self._decode_by_type(relevant_bytes, type_info)
-
+        """Decode one value; ``offset`` counts bytes from the word's right edge."""
+        raw_value = raw_value.rjust(32, b"\x00")
+        size = min(32, size or type_info.num_bytes or 32)
+        data = raw_value[max(0, 32 - offset - size) : 32 - offset]
         return DecodedValue(
             raw="0x" + raw_value.hex(),
-            decoded=decoded,
+            decoded=self._decode_scalar(data, type_info),
             type_label=type_info.label,
         )
 
-    def _decode_generic_struct(
-        self, raw_value: bytes, type_info: StorageType, slot_offset: int = 0
-    ) -> Optional[dict]:
+    def decode_write(
+        self,
+        word: StorageWord | None,
+        before: str | None,
+        after: str | None,
+    ) -> tuple[DecodedValue | None, DecodedValue | None]:
+        """Decode both sides of a write the same way.
+
+        A Solidity string that crosses 32 bytes stores its contents on one side
+        and a length on the other, so the pair falls back to lengths together.
         """
-        Decode a struct using its member definitions from the layout.
+        values = [_word_bytes(value) if value else None for value in (before, after)]
+        if word and word.kind == "bytes" and self.holds_length(before, after):
+            decoded = [
+                self._uint_word(raw, self._dynamic_length(raw)) if raw else None
+                for raw in values
+            ]
+        else:
+            decoded = [self.decode_word(word, raw) if raw else None for raw in values]
+        return decoded[0], decoded[1]
 
-        For multi-slot structs, only decodes members at the given slot_offset.
-        For single-slot (packed) structs, decodes all members.
-
-        Args:
-            raw_value: The 32-byte slot value
-            type_info: Type info with members list
-            slot_offset: Which slot within the struct (0 for first slot)
-
-        Returns:
-            Dict of {field_name: decoded_value} or None if decoding fails
-        """
-        if not type_info.members:
-            return None
-
-        result = {}
-
-        # Find members at this slot offset
-        members_at_slot = [m for m in type_info.members if m.slot == slot_offset]
-
-        if not members_at_slot:
-            # No members at this slot offset - might be a different slot of a multi-slot struct
-            logger.debug(f"No members at slot_offset {slot_offset} for struct {type_info.label}")
-            return None
-
-        for member in members_at_slot:
+    def decode_word(
+        self,
+        word: StorageWord | None,
+        raw_value: bytes,
+    ) -> DecodedValue | None:
+        if word is None or word.kind == "opaque":
+            return self.decode_heuristic(raw_value)
+        if word.kind == "value":
+            item = word.fields[0]
+            return self.decode(raw_value, item.type_info, item.offset, item.size)
+        if word.kind == "packed":
+            return DecodedValue(
+                raw="0x" + raw_value.hex(),
+                decoded={
+                    item.name: self.decode(
+                        raw_value, item.type_info, item.offset, item.size
+                    ).decoded
+                    for item in word.fields
+                },
+                type_label="packed",
+            )
+        if word.kind == "length":
+            return self._uint_word(raw_value, int.from_bytes(raw_value, "big"))
+        label = "string" if word.type_info.label.lower().startswith("string") else "bytes"
+        if word.kind == "bytes_data":
+            return self.decode_dynamic_bytes_data_slot(
+                raw_value, label, word.data_index or 0
+            )
+        if word.kind == "bytes":
             try:
-                # Get member's type
-                member_type = self._type_registry.get(member.type_id)
-                if not member_type:
-                    member_type = synthesize_storage_type(member.type_id)
-
-                if member_type:
-                    # Extract bytes for this member based on its offset and size
-                    size = member.size or member_type.num_bytes or 32
-                    byte_offset = member.offset
-
-                    # Storage is right-aligned, so calculate extraction range
-                    start = 32 - byte_offset - size
-                    end = 32 - byte_offset
-
-                    # Ensure valid range
-                    start = max(0, start)
-                    end = min(32, end)
-
-                    member_bytes = raw_value[start:end]
-
-                    # Decode the member (recursively handles nested structs)
-                    decoded_value = self._decode_by_type(member_bytes, member_type)
-                    result[member.name] = decoded_value
-                else:
-                    # Unknown type - use heuristic decoding
-                    logger.debug(f"Unknown type {member.type_id} for member {member.name}, using heuristic")
-                    size = member.size or 32
-                    byte_offset = member.offset
-                    start = max(0, 32 - byte_offset - size)
-                    end = min(32, 32 - byte_offset)
-                    member_bytes = raw_value[start:end].rjust(32, b"\x00")
-                    heuristic_result = self.decode_heuristic(member_bytes)
-                    result[member.name] = heuristic_result.decoded
-
-            except Exception as e:
-                logger.warning(f"Failed to decode struct member {member.name}: {e}")
-                result[member.name] = None
-
-        return result if result else None
-
-    def _decode_by_type(self, data: bytes, type_info: StorageType) -> Any:
-        """Decode bytes based on type."""
-        label = (type_info.label or "").lower()
-        base = type_info.base_type or label
-
-        # Vyper String[N] - the base slot contains length, return as length indicator
-        # Actual string decoding requires multiple slots and is handled separately
-        vyper_string_match = re.match(r'^string\[(\d+)\]$', label)
-        if vyper_string_match:
-            length = int.from_bytes(data, "big")
-            return f"[length: {length}]"
-
-        # Vyper nonreentrant lock - decode as uint
-        if "nonreentrant" in label and "lock" in label:
-            return int.from_bytes(data, "big")
-
-        # Boolean
-        if base in ("bool", "t_bool") or "bool" in label:
-            return data[-1] != 0 if data else False
-
-        # Address
-        if base in ("address", "t_address") or "address" in label:
-            return self._decode_address(data)
-
-        # Unsigned integers
-        if base.startswith("uint") or base.startswith("t_uint"):
-            return self._decode_uint(data)
-
-        # Signed integers
-        if base.startswith("int") or base.startswith("t_int"):
-            bits = self._extract_bits(base) or 256
-            return self._decode_int(data, bits)
-
-        # Fixed-size bytes
-        if base.startswith("bytes") and base not in ("bytes", "t_bytes"):
-            n = type_info.num_bytes or self._extract_bits(base) // 8 or len(data)
-            return self._decode_bytesN(data, n)
-
-        # Enum (stored as uint)
-        if "enum" in label:
-            return self._decode_uint(data)
-
-        # Contract type (stored as address)
-        # Check kind, or detect common contract/interface patterns by label
-        if type_info.kind == "contract":
-            return self._decode_address(data)
-
-        # Interface types like ERC20, IERC20, ERC721 are stored as addresses
-        if label.startswith("erc") or label.startswith("ierc"):
-            return self._decode_address(data)
-
-        # Check if this is an array type - array base slots store length, not struct data
-        is_array_type = "[]" in label or type_info.encoding == "dynamic_array"
-
-        # Dynamic array base slot stores length - decode as uint256
-        if is_array_type:
-            return self._decode_uint(data)
-
-        # Struct type with members - use generic struct decoding
-        # Note: This is handled in decode() for the full slot, but we might reach here
-        # for nested types or when called directly
-        if type_info.kind == "struct" and type_info.members:
-            # Pad data back to 32 bytes for struct decoding
-            padded = data.rjust(32, b"\x00")
-            struct_result = self._decode_generic_struct(padded, type_info, slot_offset=0)
-            if struct_result is not None:
-                return struct_result
-
-        # Struct type without members - use heuristic decoding
-        if type_info.kind == "struct" or "struct" in label:
-            padded = data.rjust(32, b"\x00")
-            heuristic_result = self.decode_heuristic(padded)
-            return heuristic_result.decoded
-
-        # Solidity dynamic string
-        if label == "string" or (type_info.encoding == "bytes" and "string" in label):
-            padded = data.rjust(32, b"\x00")
-            result = self.decode_dynamic_bytes_slot(padded, "string")
-            return result.decoded
-
-        # Solidity dynamic bytes (not fixed bytesN)
-        if label == "bytes" or (type_info.encoding == "bytes" and label in ("bytes", "t_bytes_storage")):
-            padded = data.rjust(32, b"\x00")
-            result = self.decode_dynamic_bytes_slot(padded, "bytes")
-            return result.decoded
-
-        # User-defined value types (UDVTs) - kind="value" with inplace encoding
-        # These are custom type aliases like "type Shares is uint112" or "type MyAddr is address"
-        if type_info.kind == "value" and type_info.encoding == "inplace":
-            # 20-byte values might be address type aliases - use address heuristic
-            if type_info.num_bytes == 20:
-                # Pad to 32 bytes and check if looks like address
-                padded = data.rjust(32, b"\x00")
-                if self._looks_like_address(padded):
-                    return self._decode_address(data)
-            # Otherwise decode as unsigned integer (most common case)
-            return self._decode_uint(data)
-
-        # Default to hex
-        return "0x" + data.hex()
-
-    def _decode_address(self, data: bytes) -> str:
-        """Decode an address from storage (last 20 bytes, checksummed)."""
-        addr_bytes = data[-20:] if len(data) >= 20 else data.rjust(20, b"\x00")
-        try:
-            return Web3.to_checksum_address(addr_bytes)
-        except Exception as e:
-            logger.debug(f"Address checksum failed, using hex: {e}")
-            return "0x" + addr_bytes.hex()
-
-    def _decode_uint(self, data: bytes) -> int:
-        """Decode unsigned integer (big-endian)."""
-        return int.from_bytes(data, "big")
-
-    def _decode_int(self, data: bytes, bits: int) -> int:
-        """Decode signed integer (two's complement)."""
-        value = int.from_bytes(data, "big")
-        sign_bit = 1 << (bits - 1)
-        if value & sign_bit:
-            value = value - (1 << bits)
-        return value
-
-    def _decode_bytesN(self, data: bytes, n: int) -> str:
-        """Decode fixed-size bytes (left-aligned in storage)."""
-        relevant = data[:n]
-        return "0x" + relevant.hex()
-
-    def _extract_bits(self, type_name: str) -> Optional[int]:
-        """Extract bit width from type name like 'uint256' or 't_uint128'."""
-        match = re.search(r"(\d+)", type_name)
-        if match:
-            return int(match.group(1))
+                return self.decode_dynamic_bytes_slot(raw_value, label)
+            except ValueError:
+                return None  # Not a header the compiler could have written.
         return None
 
-    def decode_heuristic(self, raw_value: bytes) -> DecodedValue:
-        """
-        Attempt to decode without type information.
-
-        Heuristics (priority order - prefer integers over booleans to avoid false positives):
-        1. All zeros -> 0
-        2. Small integer (fits in reasonable range, < 10^18)
-        3. Address pattern (12 leading zeros, 20 bytes of non-zero data)
-        4. Large integer (>= 10^18, likely a wei amount or timestamp)
-        5. Default to bytes32 hex
-        """
-        if len(raw_value) < 32:
-            raw_value = raw_value.rjust(32, b"\x00")
-
-        raw_hex = "0x" + raw_value.hex()
-
-        # Zero
-        if raw_value == b"\x00" * 32:
-            return DecodedValue(
-                raw=raw_hex,
-                decoded=0,
-                type_label="uint256",
-            )
-
-        uint_value = int.from_bytes(raw_value, "big")
-
-        # Small integer (< 10^18, unlikely to be wei or address-like)
-        if uint_value < 10**18:
-            return DecodedValue(
-                raw=raw_hex,
-                decoded=uint_value,
-                type_label="uint256",
-            )
-
-        # Address pattern (12 leading zeros = fits in 20 bytes)
-        if self._looks_like_address(raw_value):
-            addr = self._decode_address(raw_value)
-            return DecodedValue(
-                raw=raw_hex,
-                decoded=addr,
-                type_label="address",
-            )
-
-        # Large integer - just show the number
-        if uint_value < 2**256:
-            return DecodedValue(
-                raw=raw_hex,
-                decoded=uint_value,
-                type_label="uint256",
-            )
-
-        # Default to bytes32
-        return DecodedValue(
-            raw=raw_hex,
-            decoded=raw_hex,
-            type_label="bytes32",
-        )
-
-    def _looks_like_address(self, data: bytes) -> bool:
-        """Check if value looks like an address (12 leading zeros, non-zero address)."""
-        if data[:12] != b"\x00" * 12:
-            return False
-        if data[12:] == b"\x00" * 20:
-            return False
-        return True
-
-    def decode_vyper_string(
-        self, length_slot_value: bytes, data_slot_values: list[bytes], max_length: int
-    ) -> DecodedValue:
-        """
-        Decode a Vyper String[N] from its storage slots.
-
-        Vyper string storage format:
-        - Slot 0: Length as uint256
-        - Slots 1..N: String data (left-aligned, ceil(max_length/32) slots)
-
-        Args:
-            length_slot_value: The 32-byte value from the length slot
-            data_slot_values: List of 32-byte values from subsequent data slots
-            max_length: The N in String[N]
-
-        Returns:
-            DecodedValue with the decoded string
-        """
-        raw_hex = "0x" + length_slot_value.hex()
-        length = int.from_bytes(length_slot_value, "big")
-
-        if length == 0:
-            return DecodedValue(
-                raw=raw_hex,
-                decoded="",
-                type_label=f"String[{max_length}]",
-            )
-
-        if length > max_length:
-            # Invalid length, return raw
-            return DecodedValue(
-                raw=raw_hex,
-                decoded=f"[invalid length: {length}]",
-                type_label=f"String[{max_length}]",
-            )
-
-        # Concatenate data slots
-        all_data = b"".join(data_slot_values)
-
-        # Extract string bytes (length bytes from the start)
-        string_bytes = all_data[:length]
-
-        try:
-            decoded_str = string_bytes.decode("utf-8")
-            return DecodedValue(
-                raw=raw_hex,
-                decoded=decoded_str,
-                type_label=f"String[{max_length}]",
-            )
-        except UnicodeDecodeError:
-            return DecodedValue(
-                raw=raw_hex,
-                decoded="0x" + string_bytes.hex(),
-                type_label=f"String[{max_length}]",
-            )
+    @staticmethod
+    def holds_length(*values: str | None) -> bool:
+        """Whether any Solidity string/bytes header points at separate data."""
+        return any(int(value, 16) & 1 for value in values if value)
 
     @staticmethod
-    def is_vyper_string(type_label: str) -> tuple[bool, int]:
-        """
-        Check if a type label is a Vyper String[N] and return max length.
+    def _dynamic_length(raw_value: bytes) -> int:
+        header = int.from_bytes(raw_value, "big")
+        return (header - 1) // 2 if header & 1 else raw_value[-1] // 2
 
-        Returns:
-            (is_vyper_string, max_length) - max_length is 0 if not a Vyper string
+    @staticmethod
+    def _uint_word(raw_value: bytes, value: int) -> DecodedValue:
+        return DecodedValue(
+            raw="0x" + raw_value.hex(),
+            decoded=value,
+            type_label="uint256",
+        )
+
+    def _decode_scalar(self, data: bytes, type_info: StorageType) -> Any:
+        kind, size = scalar_type(type_info.label) or (None, 0)
+        if kind == "bool":
+            return any(data)
+        if kind == "uint":
+            return int.from_bytes(data, "big")
+        if kind == "int":
+            return int.from_bytes(data, "big", signed=True)
+        if kind == "bytesN":
+            return "0x" + data[:size].hex()
+        label = (type_info.label or "").lower()
+        if label == "decimal":
+            # Vyper decimals are signed fixed point with ten decimal places. The
+            # default decimal context would round values beyond 28 digits.
+            scaled = int.from_bytes(data, "big", signed=True)
+            return format(Decimal(scaled).scaleb(-10, Context(prec=80)), "f")
+        if (
+            kind == "address"
+            or type_info.kind == "contract"
+            # Vyper interface types carry no marker beyond their name.
+            or label.startswith(("erc", "ierc"))
+            # User-defined value types name no underlying type, and a 20-byte
+            # width is only ever an address.
+            or (type_info.kind == "value" and type_info.num_bytes == 20)
+        ):
+            return Web3.to_checksum_address(data[-20:].rjust(20, b"\x00"))
+        if type_info.kind == "struct" or label.startswith("struct"):
+            return self.decode_heuristic(data).decoded
+        if type_info.encoding == "bytes":
+            text_label = "string" if label.startswith("string") else "bytes"
+            return self.decode_dynamic_bytes_slot(data, text_label).decoded
+        if type_info.encoding in {"inplace", "dynamic_array"}:
+            return int.from_bytes(data, "big")
+        return "0x" + data.hex()
+
+    def decode_heuristic(self, raw_value: bytes) -> DecodedValue:
+        """Describe a word whose type is unknown.
+
+        A value only reads as an address when it needs more than 112 bits but
+        no more than 160. Token amounts, timestamps, and counters fall below
+        that range, so they stay numbers instead of posing as addresses, while
+        vanity addresses with several leading zero bytes still qualify.
         """
-        match = re.match(r'^String\[(\d+)\]$', type_label or "")
-        if match:
-            return True, int(match.group(1))
-        return False, 0
+        raw_value = raw_value.rjust(32, b"\x00")
+        value = int.from_bytes(raw_value, "big")
+        if 112 < value.bit_length() <= 160:
+            return DecodedValue(
+                raw="0x" + raw_value.hex(),
+                decoded=Web3.to_checksum_address(raw_value[-20:]),
+                type_label="address",
+            )
+        return self._uint_word(raw_value, value)
 
     def decode_dynamic_bytes_slot(
         self, raw_value: bytes, type_label: str = "string"
@@ -550,48 +302,3 @@ class TypeDecoder:
             decoded="0x" + raw_value.hex(),
             type_label=f"{type_label}[data:{data_offset}]" if data_offset > 0 else f"{type_label}[data]",
         )
-
-    def decode_packed_slot(
-        self,
-        raw_value: bytes,
-        variables: list[StorageVariable],
-        types: dict[str, StorageType],
-    ) -> dict[str, DecodedValue]:
-        """
-        Decode all packed variables from a single slot.
-
-        Args:
-            raw_value: The 32-byte slot value
-            variables: List of variables that share this slot (sorted by offset)
-            types: Type definitions from storage layout
-
-        Returns: {variable_name: DecodedValue}
-        """
-        result = {}
-        for var in variables:
-            type_info = types.get(var.type_id)
-
-            # Synthesize primitive types if not in types dict
-            if not type_info:
-                type_info = self._synthesize_type(var.type_id)
-
-            if type_info:
-                # Use the variable's size and offset for extraction
-                decoded = self.decode(raw_value, type_info, offset=var.offset)
-                result[var.name] = decoded
-            else:
-                # Fallback: extract bytes based on var.size and var.offset, decode heuristically
-                logger.debug(f"Unknown type {var.type_id} for packed var {var.name}, using heuristic")
-                size = var.size or 32
-                start = 32 - var.offset - size
-                end = 32 - var.offset
-                start = max(0, start)
-                end = min(32, end)
-                member_bytes = raw_value[start:end].rjust(32, b"\x00")
-                decoded = self.decode_heuristic(member_bytes)
-                result[var.name] = decoded
-
-        return result
-
-
-ValueDecoder = TypeDecoder

@@ -1,43 +1,92 @@
-import {
-  formatDecodedValue,
-  getCopyValue,
-  getTooltipValue,
-  truncateHash,
-} from './utils';
+import { isAddress, truncateHash } from './utils';
 
 export type StorageValueMode = 'decoded' | 'hex';
 
 export interface StorageValuePresentation {
+  /** One-line text that fits every viewport. */
   display: string;
+  /** Digit groups of an integer that a wide cell can show in full. */
+  digits: string[] | null;
+  /** Complete value, used for disclosure and copying. */
   full: string;
-  copyValue: string;
-  semanticValue: unknown;
+  isInteger: boolean;
+  isMissing: boolean;
 }
 
 const LONG_TEXT_LENGTH = 48;
+/** Shorter integers read well as they are. */
+const GROUPED_DIGITS = 11;
+/** Integers at least this long use exponent form where space is tight. */
+const COMPACT_DIGITS = 16;
+/** Longest integer a wide value cell can hold. */
+const WIDE_DIGITS = 22;
 
-function serializeDecodedValue(value: unknown): string {
-  if (value === null) return 'null';
-  if (typeof value === 'object') {
-    try {
-      return JSON.stringify(value) ?? String(value);
-    } catch {
-      return String(value);
-    }
-  }
-  return String(value);
+function compactText(value: string): string {
+  if (/^0x[a-fA-F0-9]{16,}$/.test(value)) return truncateHash(value, 6);
+  const line = value.replace(/\s*\n\s*/g, ' ');
+  if (line.length <= LONG_TEXT_LENGTH) return line;
+  return `${line.slice(0, 28)}…${line.slice(-16)}`;
 }
 
-function compactValue(value: string): string {
-  if (/^0x[a-fA-F0-9]{16,}$/.test(value)) return truncateHash(value, 6);
-  if (value.includes('\n') || value.length <= LONG_TEXT_LENGTH) return value;
-  return `${value.slice(0, 28)}…${value.slice(-16)}`;
+/** Split an integer into three-digit groups, keeping its sign on the first. */
+export function digitGroups(value: string, minimumDigits = GROUPED_DIGITS): string[] {
+  const digits = value.replace(/^-/, '');
+  if (digits.length < minimumDigits) return [value];
+  const groups = digits.split(/(?=(?:\d{3})+$)/);
+  return value.startsWith('-') ? [`-${groups[0]}`, ...groups.slice(1)] : groups;
+}
+
+function exponentForm(value: string): string {
+  const digits = value.replace(/^-/, '');
+  const fraction = digits.slice(1, 5).replace(/0+$/, '');
+  return `${value.startsWith('-') ? '-' : ''}${digits[0]}${fraction && `.${fraction}`}e${digits.length - 1}`;
+}
+
+function serializeDecodedValue(decoded: unknown, encoded: string | null): string {
+  if (typeof decoded === 'object' && decoded !== null) {
+    try {
+      return JSON.stringify(decoded) ?? String(decoded);
+    } catch {
+      return String(decoded);
+    }
+  }
+  // JSON numbers past the safe range lose digits; the encoded word does not.
+  if (typeof decoded === 'number' && !Number.isSafeInteger(decoded) && encoded) {
+    return BigInt(encoded).toString();
+  }
+  const text = String(decoded);
+  const digits = text.replace(/,/g, '');
+  return /^-?\d+$/.test(digits) ? digits : text;
+}
+
+/** An integer as decoded, or null for anything else. */
+export function integerValue(decoded: unknown, encoded: string | null): bigint | null {
+  if (typeof decoded !== 'number' && typeof decoded !== 'string') return null;
+  const { full, isInteger } = deriveStorageValue({ decoded, encoded });
+  return isInteger ? BigInt(full) : null;
+}
+
+/** What to add when a change shortens to the same text on both sides. */
+export function hiddenDifference(
+  before: StorageValuePresentation,
+  after: StorageValuePresentation,
+): string | null {
+  if (before.isMissing || after.isMissing) return null;
+  if (before.full === after.full || before.display !== after.display) return null;
+  if (before.isInteger && after.isInteger) {
+    const difference = BigInt(after.full) - BigInt(before.full);
+    const negative = difference < BigInt(0);
+    const { display } = deriveStorageValue({
+      decoded: (negative ? -difference : difference).toString(),
+    });
+    return `${negative ? '−' : '+'}${display}`;
+  }
+  return 'changed inside';
 }
 
 /**
  * Derive one canonical display, disclosure, and copy representation for a
- * scalar storage value. Structured values remain the responsibility of their
- * field/tree renderers.
+ * scalar storage value.
  */
 export function deriveStorageValue({
   decoded,
@@ -50,49 +99,30 @@ export function deriveStorageValue({
   mode?: StorageValueMode;
   missing?: string;
 }): StorageValuePresentation {
-  if (mode === 'hex') {
-    const full = encoded ?? missing;
+  const isKnown = decoded !== null && decoded !== undefined;
+  const full = mode === 'hex' || !isKnown
+    ? encoded
+    : serializeDecodedValue(decoded, encoded);
+  if (full === null) {
+    return { display: missing, digits: null, full: missing, isInteger: false, isMissing: true };
+  }
+
+  if (mode === 'decoded' && /^-?\d+$/.test(full)) {
+    const length = full.replace(/^-/, '').length;
     return {
-      display: compactValue(full),
+      display: length >= COMPACT_DIGITS ? exponentForm(full) : full,
+      digits: length <= WIDE_DIGITS ? digitGroups(full) : null,
       full,
-      copyValue: full,
-      semanticValue: encoded,
-    };
-  }
-
-  if (decoded !== null && decoded !== undefined) {
-    const fallback = encoded ?? serializeDecodedValue(decoded);
-    const rendered = formatDecodedValue(decoded);
-    return {
-      display: compactValue(rendered),
-      full: getTooltipValue(decoded, fallback),
-      copyValue: getCopyValue(decoded, fallback),
-      semanticValue: decoded,
-    };
-  }
-
-  if (encoded !== null) {
-    return {
-      display: compactValue(encoded),
-      full: encoded,
-      copyValue: encoded,
-      semanticValue: encoded,
-    };
-  }
-
-  if (decoded === null) {
-    return {
-      display: 'null',
-      full: 'null',
-      copyValue: 'null',
-      semanticValue: null,
+      isInteger: true,
+      isMissing: false,
     };
   }
 
   return {
-    display: missing,
-    full: missing,
-    copyValue: missing,
-    semanticValue: undefined,
+    display: full === '' ? '""' : isAddress(full) ? full : compactText(full),
+    digits: null,
+    full,
+    isInteger: false,
+    isMissing: false,
   };
 }

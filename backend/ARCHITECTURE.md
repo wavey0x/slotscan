@@ -12,7 +12,8 @@ StorageJournal
               |
               v
 TransactionAnalysisService
-  LayoutIndex -> SlotPathResolver -> bound ValueDecoder
+  SlotResolver (what a slot means) -> prove_word (was it live at that step)
+  -> TypeDecoder (what its word holds)
               |
               v
 API presenters
@@ -29,17 +30,56 @@ API presenters
 - Capability flags state whether execution order, frame outcomes, per-write old values, and final state are complete.
 - Event truncation never changes the authoritative state summary.
 
+## Slot resolution
+
+`SlotResolver` gives a slot a name in only two cases: it lies inside a
+compiler-declared variable, or it lies just above a keccak256 root whose
+preimage names another resolvable slot. Both cases use the same typed descent
+through structs and arrays, so nesting needs no special cases. It returns one
+`StorageWord`: the container path plus every declared field that shares the word.
+
+- Preimages come from the trace first, then from hashes the compiler folds into
+  constants. Key order follows the layout language.
+- Elements of dynamic arrays and data words of long strings also need a length
+  that covered them at that execution step. If any write to a slot lacks that
+  proof, every write to the slot stays raw.
+- A slot with neither a declaration nor a preimage stays raw. It is never
+  attributed by proximity to a base slot.
+
+## Layout comparison
+
+Comparison covers exact compiler layouts and physical storage shape. It reports
+conflicts as facts: it never calls an upgrade or a contract safe, never gives a
+score, and is unavailable rather than partial when the analysis is incomplete.
+
 ## Persistence
 
 - One local SQLite database stores all reproducible caches. Connections use WAL
   mode, `synchronous=NORMAL`, foreign keys, and a five-second busy timeout.
+  This assumes one API process on local storage; revisit the database before
+  adding API hosts or sustained concurrent writes.
 - Trace artifacts are transaction-scoped and keyed by `(chain_id, tx_hash)`.
 - Contract projections are derived and are not duplicated in the trace cache.
 - Historical address/proxy/layout associations are keyed by block.
+- An unverified contract may borrow a layout from a verified contract whose code
+  hash is identical. The source cache finds those twins, and the layout is used
+  only when compiling the source reproduces the deployed bytecode.
 - Raw compiler input/output, AST, storage/transient layouts, settings, exact build identifier, and source hashes are retained by fingerprint.
 - Trace artifacts and parsed layouts use only the current application shape.
   Incompatible changes invalidate those reproducible caches instead of adding
   payload versions, dual readers, or retained legacy tables.
+
+## Upstream requests
+
+- `Web3Provider` keeps one connection pool per chain. Provider failures become
+  typed errors without the endpoint URL, and `app/api/errors.py` maps them to
+  status codes: a missing transaction or contract is 404, a failed upstream
+  request is 502.
+- Contracts in a transaction are resolved by a small worker pool that shares one
+  bytecode read per contract and block.
+- A typed storage query names the block hash its page was read at. The layouts
+  behind recent pages stay in memory, so a query costs one storage read. A
+  failed read drops the entry, because the block may have been reorganized.
 
 ## Development compatibility policy
 

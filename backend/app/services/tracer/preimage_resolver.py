@@ -1,180 +1,87 @@
-"""Preimage resolution for SHA3/keccak256 hashes."""
+"""Collect the keccak256 preimages that explain hashed storage slots."""
 
 import logging
 import re
 
-from eth_abi import encode as abi_encode
 from web3 import Web3
 
 from app.models.domain import StorageLayout
+from app.services.storage_rules import scalar_type
 
 logger = logging.getLogger(__name__)
 
+# address constant CRV = 0x...;  IERC20 public immutable CRV = IERC20(0x...);
+_CONSTANT_ADDRESS = re.compile(
+    r"\b(?:constant|immutable)\s+\w+\s*=\s*(?:\w+\s*\(\s*)?(0x[a-f0-9]{40})\b",
+    re.IGNORECASE,
+)
+
 
 class PreimageResolver:
-    """Resolves SHA3 hashes to their preimages for mapping slot decoding."""
+    """Build hash -> preimage lookups for mapping slot decoding."""
 
     def __init__(self, max_constant_mapping_candidates: int = 10_000):
         self.max_constant_mapping_candidates = max_constant_mapping_candidates
 
     def build_preimage_lookup(self, sha3_trace: list[dict]) -> dict[str, str]:
-        """
-        Build a lookup from hash -> preimage for SHA3 operations.
-
-        The preimage for a mapping slot is: abi.encode(key, base_slot)
-        - For address keys: 32 bytes (left-padded address) + 32 bytes (slot)
-        - For uint keys: 32 bytes (key) + 32 bytes (slot)
-
-        Returns:
-            preimage_lookup: {normalized_hash: preimage_hex}
-        """
-        preimage_lookup: dict[str, str] = {}
-
-        for op in sha3_trace:
-            preimage = op.get("preimage")
-            if not preimage:
-                continue
-            clean = re.sub(r"0x", "", preimage, flags=re.IGNORECASE)
+        """Rehash every traced SHA3 input, so a preimage is never taken on trust."""
+        lookup: dict[str, str] = {}
+        for operation in sha3_trace:
+            clean = re.sub("0x", "", operation.get("preimage") or "", flags=re.I)
             if len(clean) % 2 or not re.fullmatch(r"[0-9a-fA-F]+", clean):
                 continue
-            canonical_preimage = "0x" + clean.lower()
-            hash_value = Web3.keccak(bytes.fromhex(clean)).hex()
-            normalized_hash = self._normalize_slot(hash_value)
-            preimage_lookup[normalized_hash] = canonical_preimage
+            preimage = bytes.fromhex(clean)
+            lookup[f"0x{Web3.keccak(preimage).hex()}"] = f"0x{preimage.hex()}"
 
-        logger.info(f"Built preimage lookup: {len(preimage_lookup)} entries from {len(sha3_trace)} SHA3 ops")
-        return preimage_lookup
+        logger.debug(
+            "Built %s preimages from %s SHA3 operations",
+            len(lookup),
+            len(sha3_trace),
+        )
+        return lookup
 
     def extract_constant_addresses(self, sources: dict[str, str]) -> list[str]:
-        """
-        Extract constant/immutable address declarations from Solidity sources.
-
-        Looks for patterns like:
-        - address constant CRV = 0xD533a949740bb3306d119CC777fa900bA034cd52;
-        - address public constant CVX = 0x4e3FBD56CD56c3e72c1403e103b45Db9da5B9D2B;
-        - address immutable TOKEN = 0x...;
-        - IERC20 constant CRV = IERC20(0x...);
-
-        Returns list of lowercase checksummed addresses.
-        """
-        addresses: set[str] = set()
-
-        patterns = [
-            r'(?:address|IERC20|ERC20|IERC20Metadata)\s+(?:public\s+)?(?:constant|immutable)\s+\w+\s*=\s*(0x[a-fA-F0-9]{40})',
-            r'(?:IERC20|ERC20|IERC20Metadata)\s+(?:public\s+)?(?:constant|immutable)\s+\w+\s*=\s*\w+\((0x[a-fA-F0-9]{40})\)',
-            r'(?:constant|immutable)\s+\w+\s*=\s*(?:\w+\()?(0x[a-fA-F0-9]{40})',
-        ]
-
-        for source_content in sources.values():
-            for pattern in patterns:
-                matches = re.findall(pattern, source_content, re.IGNORECASE)
-                for match in matches:
-                    try:
-                        addr = Web3.to_checksum_address(match.lower())
-                        addresses.add(addr.lower())
-                    except Exception:
-                        pass
-
-        if addresses:
-            logger.info(f"Extracted {len(addresses)} constant addresses from sources")
-
-        return sorted(addresses)
+        """Find address constants declared with a literal value."""
+        return sorted(
+            {
+                address.lower()
+                for source in sources.values()
+                for address in _CONSTANT_ADDRESS.findall(source)
+            }
+        )
 
     def build_constant_preimage_lookup(
         self,
         sources: dict[str, str],
         layout: StorageLayout,
     ) -> dict[str, str]:
+        """Hash compile-time constant keys against the layout's address mappings.
+
+        For ``rewardMap[CRV] = 3`` with a constant ``CRV``, solc folds
+        ``keccak256(CRV ++ slot)`` into the bytecode, so the trace never shows
+        the SHA3 that explains the slot.
         """
-        Build preimage lookup for compile-time constant mapping keys.
+        slots = []
+        for variable in layout.variables:
+            type_info = layout.get_type(variable.type_id)
+            if type_info is None or type_info.encoding != "mapping":
+                continue
+            key_type = layout.get_type(type_info.key_type or "")
+            if key_type and scalar_type(key_type.label) == ("address", 20):
+                slots.append(variable.slot.to_bytes(32, "big"))
+        addresses = self.extract_constant_addresses(sources) if slots else []
 
-        When a Solidity contract uses constant addresses as mapping keys:
-            address constant CRV = 0x...;
-            mapping(address => uint256) rewardMap;
-            rewardMap[CRV] = 3;
-
-        The compiler pre-computes keccak256(CRV || slot) at compile time and embeds
-        the hash in bytecode as a constant (loaded via CODECOPY, not runtime SHA3).
-
-        This method extracts constant addresses from source and computes their
-        mapping slot hashes to supplement the runtime SHA3 preimage lookup.
-        """
-        constant_lookup: dict[str, str] = {}
-
-        constant_addresses = self.extract_constant_addresses(sources)
-        if not constant_addresses:
-            return constant_lookup
-
-        mapping_slots: list[tuple[str, int]] = []
-        for var in layout.variables:
-            var_type = layout.get_type(var.type_id)
-            if var_type and var_type.encoding == "mapping":
-                key_type = layout.get_type(var_type.key_type) if var_type.key_type else None
-                if key_type and "address" in (key_type.label or "").lower():
-                    mapping_slots.append((var.name, var.slot))
-
-        if not mapping_slots:
-            return constant_lookup
-
-        candidate_count = len(constant_addresses) * len(mapping_slots)
+        candidate_count = len(addresses) * len(slots)
         if candidate_count > self.max_constant_mapping_candidates:
             logger.warning(
                 "Skipping %s constant mapping candidates above configured limit",
                 candidate_count,
             )
-            return constant_lookup
-
-        for addr in constant_addresses:
-            addr_checksummed = Web3.to_checksum_address(addr)
-            for var_name, base_slot in mapping_slots:
-                try:
-                    preimage = abi_encode(["address", "uint256"], [addr_checksummed, base_slot])
-                    slot_hash = Web3.keccak(preimage).hex()
-                    normalized_hash = self._normalize_slot(slot_hash)
-                    preimage_hex = "0x" + preimage.hex()
-                    constant_lookup[normalized_hash] = preimage_hex
-
-                    logger.debug(
-                        f"Constant preimage: {var_name}[{addr[:10]}...] -> {normalized_hash[:20]}..."
-                    )
-                except Exception as e:
-                    logger.debug(f"Failed to compute slot for {var_name}[{addr}]: {e}")
-
-        if constant_lookup:
-            logger.info(
-                f"Built constant preimage lookup: {len(constant_lookup)} entries "
-                f"from {len(constant_addresses)} addresses x {len(mapping_slots)} mappings"
-            )
-
-        return constant_lookup
-
-    def decode_mapping_key(self, key_hex: str) -> str:
-        """
-        Decode a mapping key from its 32-byte hex representation.
-
-        - If it looks like an address (first 12 bytes are zeros), format as address
-        - If it's a small number, format as integer
-        - Otherwise, return the hex
-        """
-        if not key_hex or not key_hex.startswith("0x"):
-            return key_hex
-
-        key_bytes = key_hex[2:]
-
-        # Check if it's an address (first 24 hex chars are zeros)
-        if len(key_bytes) == 64 and key_bytes[:24] == "0" * 24:
-            return "0x" + key_bytes[24:]
-
-        # Check if it's a small integer
-        key_int = int(key_hex, 16)
-        if key_int < 2**64:
-            return str(key_int)
-
-        return key_hex
-
-    def _normalize_slot(self, slot: str) -> str:
-        """Normalize slot to 66-char hex (0x + 64 chars)."""
-        if isinstance(slot, int):
-            return f"0x{slot:064x}"
-        slot_clean = slot[2:] if slot.startswith("0x") else slot
-        return f"0x{slot_clean.lower().zfill(64)}"
+            return {}
+        lookup = {}
+        for address in addresses:
+            key = bytes.fromhex(address[2:]).rjust(32, b"\x00")
+            for slot in slots:
+                preimage = key + slot
+                lookup[f"0x{Web3.keccak(preimage).hex()}"] = f"0x{preimage.hex()}"
+        return lookup

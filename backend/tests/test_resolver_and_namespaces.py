@@ -12,6 +12,7 @@ from app.models.domain import (
     StorageVariable,
     VerificationResult,
 )
+from app.models.errors import ExecutionFailedError, RPCError
 from app.services.namespace_storage import (
     NamespaceStorageParser,
     compute_erc7201_root,
@@ -28,7 +29,8 @@ from app.services.resolver import (
     ZEPPELINOS_IMPL_SLOT,
     ContractResolver,
 )
-from app.services.tracer.slot_resolver import SlotPathResolver
+from app.services.tracer.preimage_index import PreimageIndex
+from app.services.tracer.slot_resolver import SlotResolver
 from app.utils.vyper import (
     LEGACY_HASHED_STORAGE,
     LOCK_AFTER_GLOBALS,
@@ -325,13 +327,28 @@ symbol: public(String[32])
         account = "0x" + "11" * 20
         preimage = encode(["uint256", "address"], [24, account])
         slot = "0x" + Web3.keccak(preimage).hex()
-        match = SlotPathResolver().try_match_slot_from_preimage(
-            slot,
-            "0x" + preimage.hex(),
-            layout,
-            {slot: "0x" + preimage.hex()},
-        )
-        self.assertEqual(match["path"], f"roles[{account}]")
+        preimages = PreimageIndex.from_hex({slot: "0x" + preimage.hex()})
+        word = SlotResolver(layout, preimages).resolve(int(slot, 16))
+        self.assertEqual(word.path, f"roles[{account}]")
+
+    def test_sequential_vyper_reproduces_compiler_rounding_of_huge_arrays(self):
+        # Curve's LiquidityGaugeV3+ declares two 10**29-entry histories. On
+        # mainnet the mapping after them hashes from the float-rounded base.
+        source = """
+period_timestamp: public(uint256[100000000000000000000000000000])
+integrate_inv_supply: public(uint256[100000000000000000000000000000])
+integrate_inv_supply_of: public(HashMap[address, uint256])
+"""
+
+        def slots(version):
+            layout = NamespaceStorageParser().parse_vyper_storage(
+                {"Gauge.vy": source}, "Gauge", version
+            )
+            return [variable.slot for variable in layout.variables]
+
+        rounded = 99999999999999991433150857216
+        self.assertEqual(slots("0.2.15"), [0, rounded, 2 * rounded])
+        self.assertEqual(slots("0.2.12"), [0, 1, 2])
 
     def test_legacy_vyper_layout_matches_compiler_allocation(self):
         source = """
@@ -439,58 +456,38 @@ def seven():
 
         user = "0x" + "11" * 20
         reward_token = "0x" + "22" * 20
-        resolver = SlotPathResolver()
+        preimages = {}
 
-        balance_preimage = encode(["uint256", "address"], [12, user])
-        balance_slot = "0x" + Web3.keccak(balance_preimage).hex()
-        balance_lookup = {balance_slot: "0x" + balance_preimage.hex()}
-        balance_match = resolver.try_match_slot_from_preimage(
-            balance_slot,
-            balance_lookup[balance_slot],
-            layout,
-            balance_lookup,
-        )
-        self.assertEqual(balance_match["path"], f"balanceOf[{user}]")
+        def hash_preimage(preimage):
+            hashed = Web3.keccak(preimage)
+            preimages[int.from_bytes(hashed, "big")] = preimage
+            return hashed
 
-        outer_preimage = encode(["uint256", "address"], [36, reward_token])
-        outer_hash = Web3.keccak(outer_preimage)
-        outer_slot = "0x" + outer_hash.hex()
-        inner_preimage = encode(["bytes32", "address"], [outer_hash, user])
-        inner_slot = "0x" + Web3.keccak(inner_preimage).hex()
-        nested_lookup = {
-            outer_slot: "0x" + outer_preimage.hex(),
-            inner_slot: "0x" + inner_preimage.hex(),
-        }
-        nested_match = resolver.try_match_slot_from_preimage(
-            inner_slot,
-            nested_lookup[inner_slot],
-            layout,
-            nested_lookup,
-        )
-        self.assertEqual(
-            nested_match["path"],
-            f"reward_integral_for[{reward_token}][{user}]",
-        )
-
-        reward_preimage = encode(["uint256", "address"], [34, reward_token])
-        reward_base = Web3.keccak(reward_preimage)
-        reward_base_slot = "0x" + reward_base.hex()
-        reward_lookup = {reward_base_slot: "0x" + reward_preimage.hex()}
-        offset_matches = list(
-            resolver.find_struct_offset_matches(
-                int.from_bytes(reward_base, "big") + 4,
-                layout,
-                reward_lookup,
+        balance = hash_preimage(encode(["uint256", "address"], [12, user]))
+        integral = hash_preimage(
+            encode(
+                ["bytes32", "address"],
+                [
+                    hash_preimage(encode(["uint256", "address"], [36, reward_token])),
+                    user,
+                ],
             )
         )
-        self.assertEqual(len(offset_matches), 1)
-        offset, base_match = offset_matches[0]
-        field_name, _ = resolver.resolve_match_struct_field(
-            base_match,
-            offset,
-            layout,
-        )
-        self.assertEqual(field_name, "last_update")
+        reward = hash_preimage(encode(["uint256", "address"], [34, reward_token]))
+
+        resolver = SlotResolver(layout, PreimageIndex(preimages))
+        for slot, path in (
+            (int.from_bytes(balance, "big"), f"balanceOf[{user}]"),
+            (
+                int.from_bytes(integral, "big"),
+                f"reward_integral_for[{reward_token}][{user}]",
+            ),
+            (
+                int.from_bytes(reward, "big") + 4,
+                f"reward_data[{reward_token}].last_update",
+            ),
+        ):
+            self.assertEqual(resolver.resolve(slot).path, path)
 
     def test_keccak_minus_one_namespace_preserves_packed_member_offsets(self):
         source = """
@@ -597,7 +594,7 @@ class _Resolver(ContractResolver):
     async def _check_is_contract(self, chain_id, address, block):
         return b"\x60\x00"
 
-    async def detect_proxy(self, chain_id, address, block=None, bytecode=None):
+    async def detect_proxy(self, chain_id, address, block, bytecode=None):
         return None
 
     async def _fetch_verification(self, chain_id, address):
@@ -784,6 +781,39 @@ class ProxyDetectionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(detected.proxy_type, "beacon")
         self.assertEqual(detected.implementation_address, implementation)
+
+    async def test_only_a_reverting_getter_rules_out_a_proxy(self):
+        beacon = Web3.to_checksum_address("0x" + "33" * 20)
+
+        class Provider:
+            failure = None
+
+            async def get_storage_values(self, chain_id, address, slots, block):
+                return _storage_values(
+                    slots,
+                    lambda slot: (
+                        bytes(12) + bytes.fromhex(beacon[2:])
+                        if slot == EIP1967_BEACON_SLOT
+                        else bytes(32)
+                    ),
+                )
+
+            async def get_code(self, chain_id, address, block):
+                return b"\x60\x00"
+
+            async def eth_call(self, chain_id, transaction, block):
+                raise self.failure
+
+        provider = Provider()
+        provider.failure = ExecutionFailedError("execution reverted")
+        resolver = _make_resolver(provider)
+        self.assertIsNone(
+            await resolver.detect_proxy(1, ADDRESS, block=123, bytecode=b"\xf4")
+        )
+
+        provider.failure = RPCError("eth_call", "timed out")
+        with self.assertRaises(RPCError):
+            await resolver.detect_proxy(1, ADDRESS, block=123, bytecode=b"\xf4")
 
     async def test_legacy_standard_slots_resolve_only_deployed_targets(self):
         implementation = Web3.to_checksum_address("0x" + "22" * 20)
@@ -1108,7 +1138,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
             object(),
             Settings(),
             layout_parser=parser,
-        ).resolve(1, ADDRESS)
+        ).resolve(1, ADDRESS, 123)
 
         parser.parse_vyper_with_artifact.assert_not_awaited()
         self.assertEqual(metadata.storage_layout.variables[0].name, "owner")
@@ -1152,7 +1182,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
             side_effect=AssertionError("exact compiler layout must be preferred")
         )
 
-        metadata = await resolver.resolve(1, ADDRESS)
+        metadata = await resolver.resolve(1, ADDRESS, 123)
 
         parser.parse_vyper_with_artifact.assert_awaited_once()
         resolver.namespace_parser.parse_vyper_storage.assert_not_called()
@@ -1188,7 +1218,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
             side_effect=AssertionError("compiler-supported Vyper must fail closed")
         )
 
-        metadata = await resolver.resolve(1, ADDRESS)
+        metadata = await resolver.resolve(1, ADDRESS, 123)
 
         self.assertIsNone(metadata.storage_layout)
         resolver.namespace_parser.parse_vyper_storage.assert_not_called()
@@ -1252,7 +1282,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
         )
         resolver = SourceOnlyResolver(object(), Settings(), layout_parser=parser)
 
-        metadata = await resolver.resolve(1, ADDRESS)
+        metadata = await resolver.resolve(1, ADDRESS, 123)
 
         self.assertTrue(metadata.is_verified)
         self.assertIsNone(metadata.storage_layout)
@@ -1262,7 +1292,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
     async def test_supplied_empty_compiler_layout_is_preserved(self):
         resolver = _Resolver(object(), Settings())
         resolver.namespace_parser.parse_namespaced_storage = lambda sources: None
-        metadata = await resolver.resolve(1, ADDRESS)
+        metadata = await resolver.resolve(1, ADDRESS, 123)
         self.assertIsNotNone(metadata.storage_layout)
         self.assertEqual(metadata.storage_layout.language, "Solidity")
         self.assertEqual(metadata.storage_layout.variables, [])
@@ -1401,7 +1431,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
             object(),
             Settings(),
             layout_parser=parser,
-        ).resolve(1, ADDRESS)
+        ).resolve(1, ADDRESS, 123)
 
         parser.parse_with_artifact.assert_awaited_once()
         parser.compile_exact_namespace_types.assert_awaited_once()
@@ -1442,7 +1472,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
                     language="Vyper",
                 )
 
-        metadata = await VyperResolver(object(), Settings()).resolve(1, ADDRESS)
+        metadata = await VyperResolver(object(), Settings()).resolve(1, ADDRESS, 123)
 
         self.assertEqual(
             [(variable.name, variable.slot) for variable in metadata.storage_layout.variables],

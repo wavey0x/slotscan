@@ -48,7 +48,7 @@ class RethStorageConformanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertRegex(version["result"], r"^reth/v\d+\.\d+\.\d+")
         receipt = await self.provider.get_transaction_receipt(1, VOTING_TX)
         block_number = int(receipt["blockNumber"])
-        web3 = self.provider.get_web3(1)
+        web3 = await self.provider.get_web3(1)
         block = await web3.eth.get_block(block_number)
         block_hash = block["hash"].hex()
         if not block_hash.startswith("0x"):
@@ -63,7 +63,7 @@ class RethStorageConformanceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_exact_native_vector_chunks_at_reth_limit(self):
         attempt, block_number, block_hash = await self._voting_attempt()
-        web3 = self.provider.get_web3(1)
+        web3 = await self.provider.get_web3(1)
         slots = [*range(1024), ABSENT_HIGH_SLOT]
         original_make_request = web3.provider.make_request
 

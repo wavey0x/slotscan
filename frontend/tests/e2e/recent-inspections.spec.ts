@@ -10,8 +10,8 @@ test.beforeEach(async ({ page }) => {
       status: 404,
       json: {
         detail: {
-          error: 'Not found',
-          code: 'NOT_FOUND',
+          error: 'Transaction not found',
+          code: 'TX_NOT_FOUND',
         },
       },
     });
@@ -30,11 +30,8 @@ test('not-found transactions stay out of recently viewed', async ({ page }) => {
   }, { key: STORAGE_KEY, txHash: TX_HASH });
 
   await page.goto(`/1/tx/${TX_HASH}`);
-  await expect(page.getByText(
-    'Failed to analyze transaction: Not found',
-    { exact: true },
-  )).toBeVisible();
-  expect(await page.evaluate((key) => {
+  await expect(page.getByText('Transaction not found')).toBeVisible();
+  await expect.poll(() => page.evaluate((key) => {
     const stored = localStorage.getItem(key);
     return stored ? JSON.parse(stored).length : 0;
   }, STORAGE_KEY)).toBe(0);
@@ -43,13 +40,36 @@ test('not-found transactions stay out of recently viewed', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Recent' })).toHaveCount(0);
 });
 
-test('direct contract inspection links appear in recently viewed', async ({ page }) => {
+test('contracts that loaded appear in recently viewed, and failed ones do not', async ({ page }) => {
   await page.goto(`/1/${ADDRESS}`);
-  await expect.poll(() => page.evaluate((key) => {
-    const stored = localStorage.getItem(key);
-    return stored ? JSON.parse(stored).length : 0;
-  }, STORAGE_KEY)).toBe(1);
+  await expect(page.getByText('Storage view unavailable')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
 
+  await page.route(`**/api/slotscan/contracts/1/${ADDRESS}/storage-view?*`, async (route) => {
+    await route.fulfill({
+      json: {
+        block_ref: { number: '0x7b', hash: `0x${'ab'.repeat(32)}` },
+        contract: {
+          address: ADDRESS,
+          storage_address: ADDRESS,
+          effective_code_address: ADDRESS,
+          name: 'Vault',
+          is_proxy: false,
+          is_verified: true,
+          layout_provenance: 'verified_source',
+          layout_source_address: null,
+        },
+        layout_id: null,
+        layout: { status: 'unavailable', variables: [], types: {} },
+        values: { status: 'ok', items: [] },
+      },
+    });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Recent' })).toHaveCount(0);
+
+  await page.goto(`/1/${ADDRESS}`);
+  await expect(page.getByRole('heading', { name: 'Vault' })).toBeVisible();
   await page.goto('/');
 
   const recent = page.locator('section').filter({
@@ -57,5 +77,6 @@ test('direct contract inspection links appear in recently viewed', async ({ page
   });
   const links = recent.getByRole('link');
   await expect(links).toHaveCount(1);
-  await expect(links.nth(0)).toHaveAttribute('href', `/1/${ADDRESS}`);
+  await expect(links).toHaveAttribute('href', `/1/${ADDRESS}`);
+  await expect(links).toContainText('Vault');
 });

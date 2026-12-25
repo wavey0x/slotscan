@@ -76,101 +76,6 @@ class StorageLayout:
                 )
             ]
 
-    def get_variable_by_slot(
-        self, slot: int, offset: int = 0
-    ) -> Optional[StorageVariable]:
-        """Find variable at given slot and offset (exact match)."""
-        for var in self.variables:
-            if var.slot == slot:
-                if offset >= var.offset and offset < var.offset + var.size:
-                    return var
-        return None
-
-    def get_variable_for_slot(self, slot: int) -> Optional[StorageVariable]:
-        """
-        Find variable that spans the given slot, accounting for multi-slot values.
-
-        For mappings/dynamic arrays, only matches the exact base slot (which stores
-        nothing for mappings, or the array length for dynamic arrays).
-        Does not attempt to resolve hashed element slots (requires keys/indices).
-        """
-        # Imported lazily to keep domain models independent of service wiring.
-        from app.services.layout_index import LayoutIndex
-
-        entry = LayoutIndex(self).first_at(slot)
-        return entry.variable if entry else None
-
-    def get_mapping_by_base_slot(self, slot: int) -> Optional[StorageVariable]:
-        """
-        Find mapping variable whose base slot matches.
-
-        Searches both top-level variables and mappings inside struct members.
-        For struct members, returns a StorageVariable with the full path name
-        (e.g., "vaultStorage.users" instead of just "users").
-        """
-        # First, check top-level variables (direct mappings)
-        for var in self.variables:
-            if var.slot == slot:
-                var_type = self.types.get(var.type_id)
-                if var_type and var_type.encoding == "mapping":
-                    return var
-
-        # Second, check mappings inside struct members
-        # For a struct at slot N, a member at relative slot M has absolute slot N+M
-        for var in self.variables:
-            var_type = self.types.get(var.type_id)
-            if not var_type or var_type.kind != "struct" or not var_type.members:
-                continue
-
-            # Check each member of the struct
-            for member in var_type.members:
-                absolute_slot = var.slot + member.slot
-                if absolute_slot == slot:
-                    member_type = self.types.get(member.type_id)
-                    if member_type and member_type.encoding == "mapping":
-                        # Return a synthetic variable with full path name
-                        return StorageVariable(
-                            name=f"{var.name}.{member.name}",
-                            slot=absolute_slot,  # Use absolute slot
-                            offset=member.offset,
-                            size=member.size,
-                            type_id=member.type_id,
-                            label=member.label,
-                        )
-
-        return None
-
-    def get_all_variables_in_slot(self, slot: int) -> list[StorageVariable]:
-        """Get ALL variables that share this slot (for packed storage)."""
-        result = []
-        for var in self.variables:
-            if var.slot == slot:
-                result.append(var)
-        return sorted(result, key=lambda v: v.offset)
-
-    def get_static_array_locations(
-        self, var: StorageVariable, slot: int
-    ) -> tuple[tuple[int, Any], ...]:
-        """Return every static-array element represented by a storage word."""
-        from app.services.layout_index import array_packing
-
-        var_type = self.get_type(var.type_id)
-        if (
-            not var_type
-            or var_type.encoding != "inplace"
-            or var_type.array_length is None
-            or not var_type.element_type
-            or var_type.element_type.lower() in {"string", "bytes"}
-        ):
-            return ()
-        element_type = self.get_type(var_type.element_type) if var_type.element_type else None
-        packing = array_packing(element_type)
-        return packing.locations_in_slot(
-            var.slot,
-            slot,
-            length=var_type.array_length,
-        )
-
     def get_type(self, type_id: str) -> Optional[StorageType]:
         """Get a type without mutating the layout's type registry."""
         if type_id in self.types:
@@ -241,28 +146,83 @@ class DecodedValue:
     type_label: str
 
 
+@dataclass(frozen=True)
+class MappingKey:
+    """One decoded mapping key on the way to a storage word."""
+
+    type_label: str
+    value: str
+
+
+@dataclass(frozen=True)
+class WordField:
+    """One value inside a storage word, named relative to the word's container."""
+
+    name: str
+    type_info: StorageType
+    offset: int
+    size: int
+    array_index: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class StorageWord:
+    """Everything a layout declares about one 32-byte storage word.
+
+    ``kind`` says how to read the word:
+
+    - ``value``: one scalar, held in ``fields[0]``
+    - ``packed``: several struct members, array elements, or variables
+    - ``mapping``: the unused word that anchors a mapping
+    - ``length``: an array length or a Vyper string/bytes length
+    - ``bytes``: a Solidity string/bytes header (inline data or a length)
+    - ``bytes_data``: one word of string/bytes contents
+    - ``opaque``: a declared location whose type cannot be read
+    """
+
+    kind: str
+    variable: StorageVariable
+    path: Optional[str]  # None when top-level variables share the word
+    type_info: StorageType
+    fields: tuple[WordField, ...] = ()
+    struct: Optional[StorageType] = None  # struct that declares this word
+    struct_field: Optional[str] = None
+    keys: tuple[MappingKey, ...] = ()
+    mapping_base_slot: Optional[int] = None
+    array_index: Optional[int] = None
+    data_index: Optional[int] = None
+    data_count: Optional[int] = None
+    hashed: bool = False
+    # Runtime evidence this location still needs: dynamic data is only proven
+    # while it sits inside the length held by ``length_slot``. ``length_index``
+    # is the dynamic array element that owns the word; packed elements carry
+    # their own index in ``fields``.
+    length_slot: Optional[int] = None
+    length_index: Optional[int] = None
+
+    def field_path(self, name: str) -> str:
+        if not self.path:
+            return name
+        return f"{self.path}{name}" if name.startswith("[") else f"{self.path}.{name}"
+
+    @property
+    def paths(self) -> tuple[str, ...]:
+        """Every source-level path this word stores."""
+        if self.kind == "packed":
+            return tuple(self.field_path(item.name) for item in self.fields)
+        return (self.path,) if self.path else ()
+
+
 @dataclass
 class StorageChange:
-    """A single storage slot change in a transaction."""
+    """A single storage write, with its decoded meaning when it is proven."""
 
     slot: str
     old_value: Optional[str]
     new_value: str
-    mapping_base_slot: Optional[int] = None
-    variable: Optional[StorageVariable] = None
-    variable_path: Optional[str] = None
+    word: Optional[StorageWord] = None
     old_decoded: Optional[DecodedValue] = None
     new_decoded: Optional[DecodedValue] = None
-    # New fields for enhanced API
-    mapping_key: Optional[str] = None  # The key used for mapping lookup (e.g., address)
-    is_mapping: bool = False  # Whether this is a mapping entry
-    encoding: Optional[str] = None  # Type encoding (inplace, mapping, bytes, etc.)
-    key_type: Optional[str] = None  # Key type for mappings
-    value_type: Optional[str] = None  # Value type for mappings
-    element_type_id: Optional[str] = None  # Element type ID for dynamic arrays (for struct lookup)
-    array_index: Optional[int] = None  # Array index for dynamic array entries
-    data_part_index: Optional[int] = None  # Zero-based word within long bytes/string data
-    data_part_count: Optional[int] = None  # Total words proven by the encoded length
     change_index: int = 0  # Order of change within transaction
     pc: Optional[int] = None  # Program counter of the SSTORE operation
     effect: str = "applied"  # applied | noop | reverted
@@ -276,6 +236,14 @@ class StorageChange:
     state_initial_value: Optional[str] = None
     state_final_value: Optional[str] = None
     state_values_known: bool = True
+
+    @property
+    def variable(self) -> Optional[StorageVariable]:
+        return self.word.variable if self.word else None
+
+    @property
+    def variable_path(self) -> Optional[str]:
+        return self.word.path if self.word else None
 
 
 @dataclass

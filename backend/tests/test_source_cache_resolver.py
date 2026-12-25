@@ -24,7 +24,7 @@ from app.services.resolver import (
     GNOSIS_SAFE_MASTER_COPY_SELECTOR,
     ContractResolver,
 )
-from app.services.storage_view import StorageViewService
+from app.services.storage_view import RecentLayouts, StorageViewService
 from app.services.transaction_history import TransactionHistoryService
 from app.services.verification import VerificationService
 
@@ -118,55 +118,24 @@ class _MemorySourceCache:
             checked_at=datetime.utcnow(),
         )
 
+    async def get_verified_twins(self, chain_id, code_hash, *, limit):
+        return [
+            SimpleNamespace(code_address=address, result=row.result)
+            for (row_chain_id, address, row_hash), row in sorted(
+                self.rows.items(), key=lambda item: item[0]
+            )
+            if row_chain_id == chain_id
+            and row_hash == code_hash.lower()
+            and row.status == "verified"
+        ][:limit]
+
 
 class _NoBindings:
-    async def get(self, chain_id, address):
-        return None
-
     async def get_at_block(self, chain_id, address, block_number):
-        return None
-
-    async def save(self, metadata):
         return None
 
     async def save_at_block(self, metadata, block_number):
         return None
-
-
-class _MemoryBindings(_NoBindings):
-    def __init__(self):
-        self.rows = {}
-
-    async def get(self, chain_id, address):
-        return self.rows.get((chain_id, address.lower()))
-
-    async def save(self, metadata):
-        values = dict(metadata.__dict__)
-        values["storage_layout"] = (
-            metadata.storage_layout.to_dict()
-            if metadata.storage_layout
-            else None
-        )
-        row = SimpleNamespace(**values)
-        self.rows[(metadata.chain_id, metadata.address.lower())] = row
-        return row
-
-    async def get_verified_layout_candidates(
-        self,
-        chain_id,
-        code_hash,
-        *,
-        limit=26,
-    ):
-        return [
-            row
-            for (row_chain_id, _), row in sorted(self.rows.items())
-            if row_chain_id == chain_id
-            and row.code_hash.lower() == code_hash.lower()
-            and row.is_verified
-            and not row.is_proxy
-            and row.storage_layout
-        ][:limit]
 
 
 class _CachedBindings(_NoBindings):
@@ -175,18 +144,11 @@ class _CachedBindings(_NoBindings):
         self.metadata = metadata
         self.saved = []
 
-    async def get(self, chain_id, address):
-        return self.row
-
     async def get_at_block(self, chain_id, address, block_number):
         return self.row
 
     def to_metadata(self, row):
         return self.metadata
-
-    async def save(self, metadata):
-        self.saved.append(metadata)
-        return self.row
 
     async def save_at_block(self, metadata, block_number):
         self.saved.append(metadata)
@@ -415,15 +377,6 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
         verification, layout, artifact = self._equivalence_fixture(runtime)
         cache = _MemorySourceCache()
         await cache.save_verified(1, source, code_hash, verification)
-        bindings = _MemoryBindings()
-        bindings.rows[(1, source.lower())] = SimpleNamespace(
-            address=source.lower(),
-            code_hash=code_hash,
-            is_verified=True,
-            is_proxy=False,
-            storage_layout=layout.to_dict(),
-            name="Equivalent",
-        )
         provider = _Provider(codes={DIRECT.lower(): runtime})
         service = VerificationService(Settings(), http_client=object())
         service._fetch_verification = AsyncMock(return_value=None)
@@ -436,11 +389,10 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             settings=Settings(),
             verification_service=service,
             source_cache_repo=cache,
-            contract_repo=bindings,
             layout_parser=parser,
         )
 
-        result = await resolver.resolve(1, DIRECT)
+        result = await resolver.resolve(1, DIRECT, 123)
 
         self.assertFalse(result.is_verified)
         self.assertEqual(result.layout_provenance, "bytecode_equivalent")
@@ -459,15 +411,6 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
         verification, layout, artifact = self._equivalence_fixture(runtime)
         cache = _MemorySourceCache()
         await cache.save_verified(1, source, code_hash, verification)
-        bindings = _MemoryBindings()
-        bindings.rows[(1, source.lower())] = SimpleNamespace(
-            address=source.lower(),
-            code_hash=code_hash,
-            is_verified=True,
-            is_proxy=False,
-            storage_layout=layout.to_dict(),
-            name="Equivalent",
-        )
         service = VerificationService(Settings(), http_client=object())
         service._fetch_verification = AsyncMock(return_value=None)
         parser = LayoutParser()
@@ -479,11 +422,10 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             settings=Settings(),
             verification_service=service,
             source_cache_repo=cache,
-            contract_repo=bindings,
             layout_parser=parser,
         )
 
-        result = await resolver.resolve(1, DIRECT)
+        result = await resolver.resolve(1, DIRECT, 123)
 
         self.assertIsNone(result.storage_layout)
         self.assertIsNone(result.layout_provenance)
@@ -496,15 +438,6 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
         verification, layout, artifact = self._vyper_equivalence_fixture(runtime)
         cache = _MemorySourceCache()
         await cache.save_verified(1, source, code_hash, verification)
-        bindings = _MemoryBindings()
-        bindings.rows[(1, source.lower())] = SimpleNamespace(
-            address=source.lower(),
-            code_hash=code_hash,
-            is_verified=True,
-            is_proxy=False,
-            storage_layout=layout.to_dict(),
-            name="Equivalent",
-        )
         service = VerificationService(Settings(), http_client=object())
         service._fetch_verification = AsyncMock(return_value=None)
         parser = LayoutParser()
@@ -516,11 +449,10 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             settings=Settings(),
             verification_service=service,
             source_cache_repo=cache,
-            contract_repo=bindings,
             layout_parser=parser,
         )
 
-        result = await resolver.resolve(1, DIRECT)
+        result = await resolver.resolve(1, DIRECT, 123)
 
         self.assertFalse(result.is_verified)
         self.assertEqual(result.layout_provenance, "bytecode_equivalent")
@@ -543,15 +475,6 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
         )
         cache = _MemorySourceCache()
         await cache.save_verified(1, source, code_hash, verification)
-        bindings = _MemoryBindings()
-        bindings.rows[(1, source.lower())] = SimpleNamespace(
-            address=source.lower(),
-            code_hash=code_hash,
-            is_verified=True,
-            is_proxy=False,
-            storage_layout=layout.to_dict(),
-            name="Equivalent",
-        )
         service = VerificationService(Settings(), http_client=object())
         service._fetch_verification = AsyncMock(return_value=None)
         parser = LayoutParser()
@@ -563,11 +486,10 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             settings=Settings(),
             verification_service=service,
             source_cache_repo=cache,
-            contract_repo=bindings,
             layout_parser=parser,
         )
 
-        result = await resolver.resolve(1, DIRECT)
+        result = await resolver.resolve(1, DIRECT, 123)
 
         self.assertIsNone(result.storage_layout)
         self.assertIsNone(result.layout_provenance)
@@ -590,11 +512,10 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             provider,
             service,
             _MemorySourceCache(),
-            bindings=_MemoryBindings(),
         )
 
-        first = await resolver.resolve(1, DIRECT)
-        second = await resolver.resolve(1, DIRECT_B)
+        first = await resolver.resolve(1, DIRECT, 123)
+        second = await resolver.resolve(1, DIRECT_B, 123)
 
         self.assertEqual(first.name, DIRECT.lower())
         self.assertEqual(second.name, DIRECT_B.lower())
@@ -634,9 +555,9 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
         storage_view = StorageViewService(
             web3_provider=provider,
             resolver=base_resolver,
-            layout_parser=base_resolver.layout_parser,
             settings=Settings(),
             decoder=TypeDecoder(),
+            recent_layouts=RecentLayouts(),
         )
 
         storage_resolver = storage_view._attempt_resolver(provider)
@@ -667,7 +588,7 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
                 return_value=None,
             ),
         ):
-            await history._resolve_metadata(1, DIRECT, 200)
+            await history._resolve_metadata(1, DIRECT, 200, provider)
 
         service._fetch_verification.assert_awaited_once_with(1, DIRECT.lower())
 
@@ -872,7 +793,7 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             bindings=bindings,
         )
 
-        result = await resolver.resolve(1, PROXY_A)
+        result = await resolver.resolve(1, PROXY_A, 123)
 
         self.assertTrue(result.is_proxy)
         self.assertEqual(result.proxy_type, "gnosis_safe")

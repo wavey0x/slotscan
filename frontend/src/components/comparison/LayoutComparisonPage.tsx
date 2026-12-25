@@ -8,6 +8,7 @@ import {
   requestFromUrlState,
 } from '@/components/comparison/ComparisonForm';
 import { ComparisonResult } from '@/components/comparison/ComparisonResult';
+import { Notice } from '@/components/ui/Notice';
 import { useLayoutComparison } from '@/lib/hooks/useLayoutComparison';
 
 function value(params: URLSearchParams, key: string): string {
@@ -46,30 +47,25 @@ export function LayoutComparisonPage({ chain }: { chain: string }) {
   return (
     <div className="mx-auto w-full max-w-6xl">
       <header className="mb-4">
-        <h1 className="text-lg">Compare layouts</h1>
+        <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Compare layouts</h1>
       </header>
 
       <ComparisonForm submitted={submitted} onSubmit={submit} />
 
       {query.isLoading && request && !query.data && (
-        <div className="mt-8 border border-gray-300 p-5 text-sm text-gray-500">
-          Resolving exact layouts…
-        </div>
+        <Notice className="mt-8">Resolving exact layouts…</Notice>
       )}
       {query.error && !query.data && (
-        <div className="mt-8 border border-red/30 p-5">
-          <div className="text-sm text-red">Comparison request failed</div>
-          <p className="mt-1 text-xs text-gray-500">
-            {(query.error as Error).message}
-          </p>
+        <Notice className="mt-8" tone="error" title="Comparison request failed">
+          <p className="mt-1">{(query.error as Error).message}</p>
           <button
             type="button"
             onClick={() => { void query.refetch(); }}
-            className="mt-3 text-xs text-gray-900 underline underline-offset-2"
+            className="mt-3 text-gray-900 underline underline-offset-2"
           >
             Retry
           </button>
-        </div>
+        </Notice>
       )}
       {query.data && (
         <ComparisonResult

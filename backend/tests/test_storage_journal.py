@@ -10,7 +10,7 @@ from app.config import Settings
 from app.repositories.trace_cache import TransactionTraceArtifactData
 from app.services.decoder import TypeDecoder
 from app.services.tracer.tracer import TransactionAnalysisService
-from app.api.routes.transactions import _group_changes_by_slot
+from app.api.slot_responses import group_changes_by_slot
 
 
 ADDRESS = "0x" + "11" * 20
@@ -240,7 +240,7 @@ class TraceArtifactIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(diff.changes[-1].state_final_value, word(5))
         self.assertEqual(diff.trace_step_count, 200)
 
-        grouped = _group_changes_by_slot(diff.changes)
+        grouped = group_changes_by_slot(diff.changes)
         self.assertEqual(grouped[0].before.value_encoded, word(5))
         self.assertEqual(grouped[0].after.value_encoded, word(5))
         self.assertFalse(grouped[0].net_changed)

@@ -10,6 +10,7 @@ from typing import Optional
 from web3 import Web3
 
 from app.config import Settings
+from app.models.database import ContractSourceCache
 from app.models.domain import (
     ContractMetadata,
     ProxyInfo,
@@ -17,7 +18,7 @@ from app.models.domain import (
     StorageLayout,
     VerificationResult,
 )
-from app.models.errors import NotAContractError, RPCError
+from app.models.errors import ExecutionFailedError, NotAContractError, RPCError
 from app.repositories.compiler_artifacts import CompilerArtifactRepository
 from app.repositories.contracts import ContractRepository
 from app.repositories.source_cache import SourceCacheRepository
@@ -74,6 +75,9 @@ EIP1167_SUFFIX = bytes.fromhex("5af43d82803e903d91602b57fd5bf3")
 VYPER_PROXY_PREFIX = bytes.fromhex("366000600037611000600036600073")
 VYPER_PROXY_SUFFIX = bytes.fromhex("5af4602c57600080fd5b6110006000f3")
 
+# Each twin may need a compile, so a widely copied contract is left alone.
+MAX_EQUIVALENT_TWINS = 25
+
 
 @dataclass(frozen=True)
 class _EquivalentLayout:
@@ -118,7 +122,7 @@ class ContractResolver:
         self,
         chain_id: int,
         address: str,
-        block_number: Optional[int] = None,
+        block_number: int,
         follow_proxy: bool = True,
         follow_delegation: bool = True,
     ) -> ContractMetadata:
@@ -192,11 +196,7 @@ class ContractResolver:
                 return result
         verification_code_hash = Web3.keccak(verification_bytecode).hex()
 
-        if (
-            self.use_binding_cache
-            and self.contract_repo
-            and block_number is not None
-        ):
+        if self.use_binding_cache and self.contract_repo:
             historical = await self.contract_repo.get_at_block(
                 chain_id, address, block_number
             )
@@ -210,27 +210,6 @@ class ContractResolver:
                 )
                 ):
                 metadata = self.contract_repo.to_metadata(historical)
-                if self._cached_layout_is_usable(metadata):
-                    return await self._with_cached_sources(
-                        metadata,
-                        chain_id=chain_id,
-                        code_address=code_address,
-                        code_hash=verification_code_hash,
-                    )
-
-        if self.use_binding_cache and self.contract_repo and block_number is None:
-            cached = await self.contract_repo.get(chain_id, address)
-            if (
-                cached
-                and self._cache_matches_code_hash(cached, code_hash)
-                and self._cache_matches_proxy(
-                    cached,
-                    proxy_info,
-                    follow_proxy=follow_proxy,
-                )
-            ):
-                logger.debug(f"Cache hit for {address} on chain {chain_id}")
-                metadata = self.contract_repo.to_metadata(cached)
                 if self._cached_layout_is_usable(metadata):
                     return await self._with_cached_sources(
                         metadata,
@@ -543,7 +522,7 @@ class ContractResolver:
         authority_address: str,
         designator_hash: str,
         delegate_address: str,
-        block_number: Optional[int],
+        block_number: int,
     ) -> ContractMetadata:
         """Compose delegate code metadata with authority storage identity."""
         try:
@@ -599,25 +578,19 @@ class ContractResolver:
         code_hash: str,
         runtime_bytecode: bytes,
     ) -> _EquivalentLayout | None:
-        candidate_lookup = getattr(
-            self.contract_repo,
-            "get_verified_layout_candidates",
-            None,
-        )
-        if not candidate_lookup:
+        if self.source_cache_repo is None:
             return None
-        candidates = await candidate_lookup(chain_id, code_hash)
-        if not candidates or len(candidates) > 25:
+        twins = await self.source_cache_repo.get_verified_twins(
+            chain_id,
+            code_hash,
+            limit=MAX_EQUIVALENT_TWINS + 1,
+        )
+        if len(twins) > MAX_EQUIVALENT_TWINS:
             return None
 
         proofs: dict[tuple[str, str], _EquivalentLayout] = {}
-        for candidate in candidates:
-            proof = await self._prove_equivalent_candidate(
-                chain_id,
-                candidate,
-                code_hash,
-                runtime_bytecode,
-            )
+        for twin in twins:
+            proof = await self._prove_equivalent_twin(twin, runtime_bytecode)
             if proof is None:
                 continue
             identity = (
@@ -639,25 +612,14 @@ class ContractResolver:
             return None
         return next(iter(proofs.values()))
 
-    async def _prove_equivalent_candidate(
+    async def _prove_equivalent_twin(
         self,
-        chain_id: int,
-        candidate,
-        code_hash: str,
+        twin: ContractSourceCache,
         runtime_bytecode: bytes,
     ) -> _EquivalentLayout | None:
-        source_row = await self.source_cache_repo.get(
-            chain_id,
-            candidate.address,
-            code_hash,
-        )
-        if (
-            source_row is None
-            or source_row.status != "verified"
-            or not isinstance(source_row.result, dict)
-        ):
+        if not isinstance(twin.result, dict):
             return None
-        verification = VerificationResult.from_dict(source_row.result)
+        verification = VerificationResult.from_dict(twin.result)
         if (
             verification.language not in {"Solidity", "Vyper"}
             or verification.match_type not in {"full", "exact_match"}
@@ -676,7 +638,7 @@ class ContractResolver:
             )
             compilation_target = f"{target_path}:{target_name}"
             entry_source = target_path
-        contract_name = verification.name or candidate.name
+        contract_name = verification.name
         if not contract_name:
             return None
 
@@ -727,13 +689,13 @@ class ContractResolver:
         except Exception as exc:
             logger.info(
                 "Equivalent layout proof unavailable for %s: %s",
-                candidate.address,
+                twin.code_address,
                 exc,
             )
             return None
 
         return _EquivalentLayout(
-            source_address=Web3.to_checksum_address(candidate.address),
+            source_address=Web3.to_checksum_address(twin.code_address),
             layout=layout,
             verification=verification,
             artifact=artifact,
@@ -931,32 +893,24 @@ class ContractResolver:
         self,
         metadata: ContractMetadata,
         *,
-        block_number: Optional[int],
+        block_number: int,
         follow_proxy: bool,
     ) -> None:
-        if not (self.use_binding_cache and follow_proxy and self.contract_repo):
-            return
-        if block_number is None:
-            await self.contract_repo.save(metadata)
-        else:
+        if self.use_binding_cache and follow_proxy and self.contract_repo:
             await self.contract_repo.save_at_block(metadata, block_number)
 
     async def _read_code(
         self,
         chain_id: int,
         address: str,
-        block: Optional[int],
+        block: int,
     ) -> bytes:
-        block_id = block if block is not None else "latest"
-        try:
-            code = await self.web3_provider.get_code(chain_id, address, block_id)
-        except Exception as exc:
-            raise RPCError("eth_getCode", str(exc)) from exc
+        code = await self.web3_provider.get_code(chain_id, address, block)
         raw = bytes(code)
         return b"" if raw in {b"", b"0x"} else raw
 
     async def _check_is_contract(
-        self, chain_id: int, address: str, block: Optional[int]
+        self, chain_id: int, address: str, block: int
     ) -> bytes:
         """Check if address is a contract and return bytecode."""
         code = await self._read_code(chain_id, address, block)
@@ -991,11 +945,10 @@ class ContractResolver:
         self,
         chain_id: int,
         address: str,
-        block: Optional[int] = None,
+        block: int,
         bytecode: Optional[bytes] = None,
     ) -> Optional[ProxyInfo]:
         """Resolve canonical proxy relationships at one chain state."""
-        block_id = block if block is not None else "latest"
         proxy_address = Web3.to_checksum_address(address)
 
         if bytecode:
@@ -1031,24 +984,21 @@ class ContractResolver:
             chain_id,
             proxy_address,
             evidence_slots,
-            block_id,
+            block,
         )
-        try:
-            if safe_candidate:
-                storage_values, safe_getter_implementation = await asyncio.gather(
-                    storage_read,
-                    self._call_address_getter(
-                        chain_id,
-                        proxy_address,
-                        GNOSIS_SAFE_MASTER_COPY_SELECTOR,
-                        block_id,
-                    ),
-                )
-            else:
-                storage_values = await storage_read
-                safe_getter_implementation = None
-        except Exception as exc:
-            raise RPCError("eth_getStorageValues", str(exc)) from exc
+        if safe_candidate:
+            storage_values, safe_getter_implementation = await asyncio.gather(
+                storage_read,
+                self._call_address_getter(
+                    chain_id,
+                    proxy_address,
+                    GNOSIS_SAFE_MASTER_COPY_SELECTOR,
+                    block,
+                ),
+            )
+        else:
+            storage_values = await storage_read
+            safe_getter_implementation = None
 
         try:
             slot_values = {
@@ -1095,15 +1045,12 @@ class ContractResolver:
             beacon_address,
             block,
         ):
-            try:
-                result = await self.web3_provider.eth_call(
-                    chain_id,
-                    {"to": beacon_address, "data": BEACON_IMPL_SELECTOR},
-                    block_id,
-                )
-            except Exception as exc:
-                raise RPCError("eth_call", str(exc)) from exc
-            implementation = self._extract_address(bytes(result))
+            implementation = await self._call_address_getter(
+                chain_id,
+                beacon_address,
+                BEACON_IMPL_SELECTOR,
+                block,
+            )
             if implementation and await self._is_valid_proxy_target(
                 chain_id,
                 proxy_address,
@@ -1149,13 +1096,13 @@ class ContractResolver:
                     chain_id,
                     proxy_address,
                     BEACON_IMPL_SELECTOR,
-                    block_id,
+                    block,
                 ),
                 self._call_uint256_getter(
                     chain_id,
                     proxy_address,
                     ERC897_PROXY_TYPE_SELECTOR,
-                    block_id,
+                    block,
                 ),
             )
             if (
@@ -1180,7 +1127,7 @@ class ContractResolver:
         chain_id: int,
         proxy_address: str,
         target_address: str,
-        block: Optional[int],
+        block: int,
     ) -> bool:
         if target_address.lower() in {
             ZERO_ADDRESS.lower(),
@@ -1214,17 +1161,16 @@ class ContractResolver:
         chain_id: int,
         address: str,
         selector: str,
-        block_id: int | str,
+        block: int,
     ) -> str | None:
         try:
             result = await self.web3_provider.eth_call(
                 chain_id,
                 {"to": address, "data": selector},
-                block_id,
+                block,
             )
-        except Exception as exc:
-            logger.info("Proxy getter %s failed for %s: %s", selector, address, exc)
-            return None
+        except ExecutionFailedError:
+            return None  # An RPC failure is no evidence, so it propagates.
         return self._extract_address(bytes(result))
 
     async def _call_uint256_getter(
@@ -1232,19 +1178,18 @@ class ContractResolver:
         chain_id: int,
         address: str,
         selector: str,
-        block_id: int | str,
+        block: int,
     ) -> int | None:
         try:
             result = bytes(
                 await self.web3_provider.eth_call(
                     chain_id,
                     {"to": address, "data": selector},
-                    block_id,
+                    block,
                 )
             )
-        except Exception as exc:
-            logger.info("Proxy getter %s failed for %s: %s", selector, address, exc)
-            return None
+        except ExecutionFailedError:
+            return None  # An RPC failure is no evidence, so it propagates.
         return int.from_bytes(result, "big") if len(result) == 32 else None
 
     def _extract_address(self, slot_value: bytes) -> Optional[str]:

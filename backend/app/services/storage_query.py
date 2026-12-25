@@ -40,15 +40,15 @@ class StorageQueryError(ValueError):
         self.code = code
 
 
-def _wire_decoded(value: Any) -> Any:
+def wire_decoded(value: Any) -> Any:
     if isinstance(value, bool) or value is None:
         return value
     if isinstance(value, int):
         return str(value)
     if isinstance(value, list):
-        return [_wire_decoded(item) for item in value]
+        return [wire_decoded(item) for item in value]
     if isinstance(value, dict):
-        return {key: _wire_decoded(item) for key, item in value.items()}
+        return {key: wire_decoded(item) for key, item in value.items()}
     return value
 
 
@@ -537,7 +537,7 @@ class StorageQueryEngine:
                         "MALFORMED_STORAGE",
                         f"{leaf.relative_path or resolved.path} could not be decoded",
                     ) from exc
-                decoded_wire = _wire_decoded(decoded.decoded)
+                decoded_wire = wire_decoded(decoded.decoded)
             else:
                 if root_is_leaf:
                     storage = _provenance(list(resolved.regions))
@@ -550,7 +550,7 @@ class StorageQueryEngine:
                 except Exception:
                     pass
                 else:
-                    decoded_wire = _wire_decoded(decoded.decoded)
+                    decoded_wire = wire_decoded(decoded.decoded)
 
             full_path = (
                 resolved.path

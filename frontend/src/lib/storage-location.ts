@@ -1,5 +1,5 @@
 const SMALL_DECLARATION_SLOT_MAX = BigInt(999);
-const SLOT_EDGE_CHARACTERS = 2;
+const SLOT_EDGE_CHARACTERS = 4;
 
 export interface StorageLocationInput {
   slot: string;

@@ -38,10 +38,29 @@ _UINT_KEY_PATTERN = re.compile(r"^(?:t_)?uint(?P<bits>\d{0,3})(?:_storage)?$")
 _INT_KEY_PATTERN = re.compile(r"^(?:t_)?int(?P<bits>\d{0,3})(?:_storage)?$")
 _BYTES_KEY_PATTERN = re.compile(r"^(?:t_)?bytes(?P<size>\d+)(?:_storage)?$")
 
+_SCALAR_PATTERN = re.compile(
+    r"^(?:t_)?(uint|int|bytes|bool|address|string|enum|contract|interface)"
+    r"(\d*)(?=$|[\s_$(.])",
+    re.IGNORECASE,
+)
+
+# Each version has recorded getter reads in tests/fixtures/vyper_storage_reads.json.
 _FIXTURE_BACKED_VYPER_VERSIONS = {
     (0, 2, 4),
+    (0, 2, 7),
+    (0, 2, 8),
+    (0, 2, 11),
+    (0, 2, 12),
+    (0, 2, 15),
+    (0, 3, 0),
+    (0, 3, 1),
+    (0, 3, 3),
     (0, 3, 7),
+    (0, 3, 9),
     (0, 3, 10),
+    (0, 4, 0),
+    (0, 4, 1),
+    (0, 4, 2),
     (0, 4, 3),
 }
 
@@ -103,6 +122,31 @@ def storage_rules_for_layout(layout: StorageLayout) -> StorageRules:
         )
 
     raise UnsupportedStorageRules(f"Unsupported storage language: {layout.language}")
+
+
+def scalar_type(label: str | None) -> tuple[str, int] | None:
+    """Classify an elementary type label or compiler type id.
+
+    Returns ``(kind, size)`` where kind is one of uint, int, bool, address,
+    bytesN, bytes, or string, and size is the width in bytes. The match is
+    anchored to the leading type name, so ``enum BoolState`` and a user type
+    called ``AddressId`` are never mistaken for a bool or an address.
+    """
+    match = _SCALAR_PATTERN.match((label or "").strip())
+    if not match:
+        return None
+    name, digits = match.group(1).lower(), match.group(2)
+    if name in {"uint", "int"}:
+        return name, int(digits or 256) // 8
+    if name == "bytes":
+        return ("bytesN", int(digits)) if digits else ("bytes", 0)
+    if digits:
+        return None
+    if name in {"contract", "interface", "address"}:
+        return "address", 20
+    if name == "enum":
+        return "uint", 1
+    return name, 1 if name == "bool" else 0
 
 
 def _strip_type_id_suffix(type_name: str) -> str:

@@ -20,11 +20,17 @@ interface DetailPopoverProps {
   dialogLabel?: string;
   delay?: number;
   maxWidth?: string;
+  /**
+   * Hover alone, with clicks left to the surrounding row. Only for content the
+   * row also offers in its own keyboard and touch disclosure.
+   */
+  hoverOnly?: boolean;
 }
 
 /**
  * One disclosure primitive for compact forensic detail. It is available by
- * hover, focus, and click/touch and always renders inside the viewport.
+ * hover, focus, and click/touch unless `hoverOnly` is set, and always renders
+ * inside the viewport.
  */
 export function DetailPopover({
   content,
@@ -34,6 +40,7 @@ export function DetailPopover({
   dialogLabel,
   delay = 100,
   maxWidth = 'max-w-sm',
+  hoverOnly = false,
 }: DetailPopoverProps) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -133,7 +140,7 @@ export function DetailPopover({
       aria-label={dialogLabel}
       data-testid="detail-popover"
       className={cn(
-        'fixed z-[99999] rounded-[8px] border border-gray-200 bg-white px-[10px] py-[8px] text-xs text-gray-700',
+        'fixed z-[99999] rounded-lg border border-gray-300 bg-white px-[10px] py-[8px] text-xs text-gray-700',
         'shadow-[0_6px_18px_rgb(0_0_0/0.08),0_1px_2px_rgb(0_0_0/0.06)]',
         maxWidth,
         contentClassName,
@@ -144,6 +151,7 @@ export function DetailPopover({
       onFocus={clearTimers}
       onBlur={closeForFocus}
       onKeyDown={handleKeyDown}
+      onClick={(event) => event.stopPropagation()}
     >
       {content}
     </div>,
@@ -154,10 +162,10 @@ export function DetailPopover({
     <>
       <div
         ref={triggerRef}
-        tabIndex={0}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
+        tabIndex={hoverOnly ? undefined : 0}
+        aria-haspopup={hoverOnly ? undefined : 'dialog'}
+        aria-expanded={hoverOnly ? undefined : open}
+        aria-controls={open && !hoverOnly ? panelId : undefined}
         className={cn('inline-block focus-visible:outline focus-visible:outline-1 focus-visible:outline-gray-500', className)}
         onMouseEnter={(event) => {
           pointerRef.current = { x: event.clientX, y: event.clientY };
@@ -176,11 +184,17 @@ export function DetailPopover({
         onBlur={closeForFocus}
         onPointerDown={clearTimers}
         onClick={(event) => {
+          if (hoverOnly) {
+            clearTimers();
+            setOpen(false);
+            return;
+          }
           const target = event.target as HTMLElement;
           if (target.closest('a, button, input, select, textarea')) return;
           pointerRef.current = null;
           clearTimers();
-          setOpen((visible) => !visible);
+          // Pressing already focused the trigger, so a toggle here would close it.
+          setOpen(true);
         }}
         onKeyDown={handleKeyDown}
       >
@@ -202,12 +216,8 @@ export function DetailSection({
 }) {
   return (
     <div className={cn('space-y-0.5', className)}>
-      {title && <div className="text-[10px] font-medium uppercase tracking-wide text-gray-500">{title}</div>}
+      {title && <div className="text-2xs text-gray-400">{title}</div>}
       {children}
     </div>
   );
-}
-
-export function DetailDivider() {
-  return <div className="my-1.5 border-t border-gray-200" />;
 }

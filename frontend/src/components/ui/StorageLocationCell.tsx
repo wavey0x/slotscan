@@ -67,10 +67,10 @@ function StorageProvenanceDetail({
         return (
           <div key={`${region.role}:${region.slot}:${index}`} className="space-y-1">
             <div className="flex items-center gap-1 whitespace-nowrap">
-              <span className="mr-1 text-[9px] font-medium uppercase tracking-wide text-gray-400">
+              <span className="mr-1 text-2xs text-gray-400">
                 {region.role}
               </span>
-              <span className="text-[11px] tabular-nums text-gray-700">
+              <span className="text-xs text-gray-700">
                 {detail.location.slot}
               </span>
               <CopyButton
@@ -114,8 +114,8 @@ function StorageOccupancy({
     return (
       <div className="w-36 space-y-1 font-mono">
         <div className="flex items-baseline gap-2 whitespace-nowrap">
-          <span className="text-[9px] font-medium uppercase tracking-wide text-gray-400">Bytes</span>
-          <span className="text-[11px] tabular-nums text-gray-700">{start}–{end}</span>
+          <span className="text-2xs text-gray-400">Bytes</span>
+          <span className="text-xs text-gray-700">{start}–{end}</span>
         </div>
         <div
           aria-hidden="true"
@@ -139,8 +139,8 @@ function StorageOccupancy({
     return (
       <div className="space-y-1 font-mono">
         <div className="flex items-baseline gap-2 whitespace-nowrap">
-          <span className="text-[9px] font-medium uppercase tracking-wide text-gray-400">Slots</span>
-          <span className="text-[11px] tabular-nums text-gray-700">
+          <span className="text-2xs text-gray-400">Slots</span>
+          <span className="text-xs text-gray-700">
             {location.startSlot}–{location.endSlot}
           </span>
         </div>
@@ -182,11 +182,16 @@ function provenanceDuplicatesSlotRange(
 export function StorageLocationCell({
   location,
   provenance,
-  colorClass,
+  display = location.startSlot,
+  className = 'text-xs text-gray-500',
+  hoverOnly,
 }: {
   location: FormattedStorageLocation;
   provenance?: StorageProvenance | null;
-  colorClass?: string;
+  /** Override for a packed neighbor that shows only its byte range. */
+  display?: string;
+  className?: string;
+  hoverOnly?: boolean;
 }) {
   const showSlots = !provenance
     || !provenanceDuplicatesSlotRange(provenance, location);
@@ -217,13 +222,13 @@ export function StorageLocationCell({
 
   return (
     <HoverCell
-      display={location.startSlot}
+      display={display}
       value={location.fullStartSlot}
-      tooltip={occupancy}
+      detail={occupancy}
       copyLabel="Copy slot"
       dialogLabel={dialogLabel}
-      copyInDetail
-      colorClass={colorClass}
+      className={className}
+      hoverOnly={hoverOnly}
     />
   );
 }

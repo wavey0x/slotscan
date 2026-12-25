@@ -9,6 +9,7 @@ from web3 import Web3
 from app.api.routes.storage import query_storage
 from app.config import Settings
 from app.models.api import StorageQueryRequest, StorageQueryResponse
+from app.models.errors import InvalidBlockError, RPCError
 from app.models.domain import (
     ContractMetadata,
     StorageLayout,
@@ -18,6 +19,7 @@ from app.models.domain import (
 from app.services.compiled_layout import compile_layout
 from app.services.decoder import TypeDecoder
 from app.services.storage_view import (
+    RecentLayouts,
     StorageContext,
     StorageQueryError,
     StorageViewService,
@@ -432,9 +434,9 @@ def _service(layout, values):
     service = StorageViewService(
         web3_provider=object(),
         resolver=object(),
-        layout_parser=object(),
         settings=Settings(),
         decoder=TypeDecoder(),
+        recent_layouts=RecentLayouts(),
     )
     service.prepare_exact = AsyncMock(return_value=context)
     return service, attempt
@@ -1052,19 +1054,64 @@ class StorageQueryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(validated.items[0].value_decoded)
 
+    async def test_query_after_a_view_reads_only_its_own_storage(self):
+        layout = _proposal_data_layout()
+        length_slot = int(layout.variables[0].slot)
+        service, attempt = _service(layout, {length_slot: 0})
+        service.recent_layouts.put(ADDRESS, attempt, layout)
+        steps = [{"kind": "array_index", "value": "0"}]
+
+        with self.assertRaises(StorageQueryError) as raised:
+            await _query(service, layout, steps)
+        self.assertEqual(raised.exception.code, "ARRAY_BOUNDS")
+        service.prepare_exact.assert_not_awaited()
+
+        # The block hash decides the layout, so another number is checked again.
+        self.assertIsNone(
+            service.recent_layouts.get(1, ADDRESS, 124, BLOCK_HASH)
+        )
+
+    async def test_failed_read_checks_the_block_again_next_time(self):
+        layout = _proposal_data_layout()
+        service, attempt = _service(layout, {})
+        attempt.get_storage_values = AsyncMock(
+            side_effect=RuntimeError("hash is not currently canonical")
+        )
+        service.recent_layouts.put(ADDRESS, attempt, layout)
+
+        with self.assertRaises(RPCError):
+            await _query(service, layout, [{"kind": "array_index", "value": "0"}])
+
+        self.assertIsNone(service.recent_layouts.get(1, ADDRESS, 123, BLOCK_HASH))
+
+    def test_recent_layouts_keep_only_the_latest_pages(self):
+        layout = _proposal_data_layout()
+        _, attempt = _service(layout, {})
+        recent = RecentLayouts(max_entries=2)
+        addresses = [f"0x{index:040x}" for index in range(3)]
+        for address in addresses:
+            recent.put(address, attempt, layout)
+        self.assertEqual(
+            [
+                recent.get(1, address, 123, BLOCK_HASH) is not None
+                for address in addresses
+            ],
+            [False, True, True],
+        )
+
     async def test_mismatched_exact_block_is_a_client_error(self):
         provider = type("Provider", (), {})()
         provider.create_exact_storage_attempt = AsyncMock(
-            side_effect=ValueError(
+            side_effect=InvalidBlockError(
                 "Block number and hash do not describe the same block"
             )
         )
         service = StorageViewService(
             web3_provider=provider,
             resolver=object(),
-            layout_parser=object(),
             settings=Settings(),
             decoder=TypeDecoder(),
+            recent_layouts=RecentLayouts(),
         )
         request = StorageQueryRequest.model_validate(
             {

@@ -6,10 +6,8 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 
-from app.api.routes.transactions import (
-    _group_changes_by_slot,
-    get_transaction_storage_history,
-)
+from app.api.routes.transactions import get_transaction_storage_history
+from app.api.slot_responses import group_changes_by_slot
 from app.config import Settings
 from app.models.domain import (
     ContractMetadata,
@@ -244,6 +242,7 @@ class _HistoryService(TransactionHistoryService):
         chain_id,
         address,
         block_number,
+        code_reader,
         *,
         follow_proxy=True,
         follow_delegation=True,
@@ -269,6 +268,7 @@ class _CountingHistoryService(TransactionHistoryService):
         chain_id,
         address,
         block_number,
+        code_reader,
         *,
         follow_proxy=True,
         follow_delegation=True,
@@ -309,11 +309,11 @@ class TransactionOwnerTests(TestCase):
         restored = self.tracer.project_trace_artifact(value, ADDRESS_A)
         reverted = self.tracer.project_trace_artifact(value, ADDRESS_B)
 
-        restored_slots = _group_changes_by_slot(
+        restored_slots = group_changes_by_slot(
             restored.changes,
             storage_address=ADDRESS_A.upper().replace("0X", "0x"),
         )
-        reverted_slots = _group_changes_by_slot(reverted.changes, storage_address=ADDRESS_B)
+        reverted_slots = group_changes_by_slot(reverted.changes, storage_address=ADDRESS_B)
 
         self.assertEqual(restored_slots[0].classification, "restored")
         self.assertEqual(restored_slots[0].event_count, 3)
@@ -899,6 +899,44 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_one_slow_contract_does_not_hold_up_the_others(self):
+        release = asyncio.Event()
+        started = []
+
+        class SlowFirstHistoryService(TransactionHistoryService):
+            async def _resolve_metadata(
+                self, chain_id, address, block_number, code_reader, **_options
+            ):
+                started.append(address)
+                if len(started) == 1:
+                    await release.wait()
+                elif len(started) == 4:
+                    release.set()
+                return ContractMetadata(chain_id=chain_id, address=address)
+
+        tracer = TransactionAnalysisService(
+            _NoopProvider(),
+            Settings(MAX_PARALLEL_CONTRACT_RESOLUTIONS=2),
+            TypeDecoder(),
+            trace_cache_repo=_CachedArtifactRepository(artifact()),
+        )
+        service = SlowFirstHistoryService(
+            tracer=tracer,
+            web3_provider=_NoopProvider(),
+            settings=tracer.settings,
+            layout_parser=None,
+            verification_service=object(),
+        )
+        owners = tuple(f"0x{index:040x}" for index in range(1, 5))
+
+        # Two at a time in batches would wait forever for the first contract.
+        await asyncio.wait_for(
+            service.analyze(1, artifact().tx_hash, storage_addresses=owners),
+            timeout=2,
+        )
+
+        self.assertLessEqual(set(owners), set(started))
+
     async def test_expired_resolution_budget_keeps_raw_owners(self):
         tracer = TransactionAnalysisService(
             _NoopProvider(),
@@ -1149,6 +1187,7 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
                 chain_id,
                 address,
                 block_number,
+                code_reader,
                 *,
                 follow_proxy=True,
                 follow_delegation=True,
@@ -1250,6 +1289,7 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
                 chain_id,
                 address,
                 block_number,
+                code_reader,
                 *,
                 follow_proxy=True,
                 follow_delegation=True,
@@ -1430,6 +1470,7 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
                 1,
                 ADDRESS_A,
                 artifact().block_number,
+                _NoopProvider(),
                 follow_proxy=False,
             )
 

@@ -1,20 +1,35 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from eth_abi import encode
 from web3 import Web3
 
-from app.api.routes.transactions import _group_changes_by_slot
+from app.api.slot_responses import group_changes_by_slot
 from app.models.domain import StorageLayout, StorageType, StorageVariable
-from app.services.layout_index import LayoutIndex, array_packing
+from app.services.layout_index import array_packing
 from app.services.namespace_storage import NamespaceStorageParser
+from app.services.storage_rules import (
+    compute_solidity_mapping_slot,
+    encode_mapping_key,
+)
 from app.config import Settings
 from app.services.decoder import TypeDecoder
 from app.services.layout import LayoutParser
 from app.services.tracer.tracer import TransactionAnalysisService
-from app.services.tracer.slot_resolver import SlotPathResolver
+from app.services.tracer.preimage_index import PreimageIndex
 from app.services.tracer.preimage_resolver import PreimageResolver
-from app.utils.slots import compute_mapping_slot, encode_mapping_key
+from app.services.tracer.slot_resolver import SlotResolver, decode_mapping_key
+
+
+def resolve(layout, slot, lookup=None):
+    slot = int(slot, 16) if isinstance(slot, str) else slot
+    return SlotResolver(layout, PreimageIndex.from_hex(lookup)).resolve(slot)
+
+
+def _mapping_slot(base_slot, key, key_type):
+    return compute_solidity_mapping_slot(
+        base_slot, encode_mapping_key(key_type, key)
+    )
 
 
 class MappingSlotTests(unittest.TestCase):
@@ -116,7 +131,7 @@ class MappingSlotTests(unittest.TestCase):
             ["name (length)", "name (data 0)"],
         )
         self.assertEqual(changes[0].new_decoded.decoded, 4)
-        self.assertEqual(changes[1].new_decoded.type_label, "bytes32")
+        self.assertEqual(changes[1].new_decoded.decoded, "Test")
 
     def test_vyper_024_crv_transfer_resolves_legacy_balance_mapping(self):
         source = """
@@ -257,12 +272,9 @@ def five():
             encode(["uint256", "uint256"], [7, 1909353600])
         )
 
-        intermediate_index = SlotPathResolver().build_legacy_vyper_slot_index(
-            layout,
-            lookup,
-            {locked_mapping, point_element, user_history_element},
-        )
-        self.assertEqual(intermediate_index, {})
+        # These hashes only seed the next one, so nothing is stored there.
+        for intermediate in (locked_mapping, point_element, user_history_element):
+            self.assertIsNone(resolve(layout, intermediate, lookup))
 
         slots_and_paths = [
             (0xFFFFFF, "nonreentrant.lock"),
@@ -305,7 +317,7 @@ def five():
         )
         self.assertTrue(all(change.variable is not None for change in changes))
         self.assertEqual(
-            [slot.variable_path for slot in _group_changes_by_slot(changes, layout)],
+            [slot.variable_path for slot in group_changes_by_slot(changes)],
             [path for _, path in slots_and_paths],
         )
 
@@ -323,28 +335,28 @@ def five():
     def test_dynamic_bytes_uses_unpadded_contents(self):
         slot_word = encode(["uint256"], [7])
         expected = int.from_bytes(Web3.keccak(b"abc" + slot_word), "big")
-        self.assertEqual(compute_mapping_slot(7, b"abc", "bytes"), expected)
+        self.assertEqual(_mapping_slot(7, b"abc", "bytes"), expected)
 
     def test_string_uses_utf8_contents(self):
         slot_word = encode(["uint256"], [2])
         expected = int.from_bytes(Web3.keccak("héllo".encode() + slot_word), "big")
-        self.assertEqual(compute_mapping_slot(2, "héllo", "string"), expected)
+        self.assertEqual(_mapping_slot(2, "héllo", "string"), expected)
 
     def test_fixed_bytes_is_abi_word_not_dynamic_bytes(self):
-        self.assertEqual(encode_mapping_key(b"\xab", "bytes1"), b"\xab" + bytes(31))
+        self.assertEqual(encode_mapping_key("bytes1", b"\xab"), b"\xab" + bytes(31))
         self.assertNotEqual(
-            compute_mapping_slot(1, b"\xab", "bytes1"),
-            compute_mapping_slot(1, b"\xab", "bytes"),
+            _mapping_slot(1, b"\xab", "bytes1"),
+            _mapping_slot(1, b"\xab", "bytes"),
         )
 
     def test_bool_enum_and_signed_integer(self):
-        self.assertEqual(encode_mapping_key(True, "bool"), bytes(31) + b"\x01")
-        self.assertEqual(encode_mapping_key(3, "t_enum$_Status_$42"), bytes(31) + b"\x03")
-        self.assertEqual(encode_mapping_key(-1, "int8"), bytes([0xFF]) * 32)
+        self.assertEqual(encode_mapping_key("bool", True), bytes(31) + b"\x01")
+        self.assertEqual(encode_mapping_key("t_enum$_Status_$42", 3), bytes(31) + b"\x03")
+        self.assertEqual(encode_mapping_key("int8", -1), bytes([0xFF]) * 32)
 
     def test_unknown_mapping_key_type_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unsupported mapping key type"):
-            compute_mapping_slot(0, "anything", "SomeStruct")
+            _mapping_slot(0, "anything", "SomeStruct")
 
     def test_runtime_string_preimage_uses_declared_key_type(self):
         value_type = StorageType("t_uint256", "uint256", "value", "inplace", 32)
@@ -367,14 +379,12 @@ def five():
         )
         preimage = b"alice" + encode(["uint256"], [4])
         slot = Web3.keccak(preimage).hex()
-        match = SlotPathResolver().try_match_slot_from_preimage(
-            slot,
-            "0x" + preimage.hex(),
-            layout,
-            {},
+        word = resolve(layout, slot, {slot: "0x" + preimage.hex()})
+        self.assertEqual(word.path, "names[alice]")
+        self.assertEqual(
+            [(key.type_label, key.value) for key in word.keys],
+            [("string", "alice")],
         )
-        self.assertEqual(match["path"], "names[alice]")
-        self.assertEqual(match["key_type"], "string")
 
     def test_segmented_rpc_preimage_prefixes_are_normalized(self):
         value_type = StorageType("t_uint256", "uint256", "value", "inplace", 32)
@@ -399,14 +409,9 @@ def five():
         segmented_preimage = "0x" + preimage[:5].hex() + "0x" + preimage[5:].hex()
         slot = Web3.keccak(preimage).hex()
 
-        match = SlotPathResolver().try_match_slot_from_preimage(
-            slot,
-            segmented_preimage,
-            layout,
-            {},
-        )
+        word = resolve(layout, slot, {slot: segmented_preimage})
 
-        self.assertEqual(match["path"], "names[alice]")
+        self.assertEqual(word.path, "names[alice]")
 
     def test_nested_solidity_mapping_keeps_intermediate_hash_candidate(self):
         value_type = StorageType("t_uint256", "uint256", "value", "inplace", 32)
@@ -452,14 +457,10 @@ def five():
             inner_hash: "0x" + inner_preimage.hex(),
         }
 
-        match = SlotPathResolver().try_match_slot_from_preimage(
-            inner_hash,
-            lookup[inner_hash],
-            layout,
-            lookup,
+        self.assertEqual(
+            resolve(layout, inner_hash, lookup).path,
+            f"configs[{outer_key}][{inner_key}]",
         )
-
-        self.assertEqual(match["path"], f"configs[{outer_key}][{inner_key}]")
 
     def test_nested_mapping_uses_semantic_key_types_and_canonical_path(self):
         protocol_type = StorageType(
@@ -570,12 +571,7 @@ def five():
             f"collateralId[2][{borrow_token}][{collateral_token}]"
         )
 
-        match = SlotPathResolver().try_match_slot_from_preimage(
-            collateral_hash,
-            lookup[collateral_hash],
-            layout,
-            lookup,
-        )
+        word = resolve(layout, collateral_hash, lookup)
         changes = TransactionAnalysisService(
             object(),
             Settings(),
@@ -593,10 +589,13 @@ def five():
             layout,
             lookup,
         )
-        response = _group_changes_by_slot(changes, layout)[0]
+        response = group_changes_by_slot(changes)[0]
 
-        self.assertEqual(match["path"], expected_path)
-        self.assertEqual(match["key"], f"2, {borrow_token}, {collateral_token}")
+        self.assertEqual(word.path, expected_path)
+        self.assertEqual(
+            [key.value for key in word.keys],
+            ["2", borrow_token, collateral_token],
+        )
         self.assertEqual(changes[0].variable_path, expected_path)
         self.assertEqual(
             [(param.type, param.value) for param in response.params],
@@ -614,14 +613,11 @@ def five():
         )
 
     def test_unknown_declared_mapping_key_type_preserves_raw_word(self):
-        raw_word = f"0x{2:064x}"
+        raw_word = (2).to_bytes(32, "big")
 
         self.assertEqual(
-            SlotPathResolver().decode_mapping_key(
-                raw_word,
-                "t_source_unknown",
-            ),
-            raw_word,
+            decode_mapping_key(raw_word, "t_source_unknown"),
+            "0x" + raw_word.hex(),
         )
 
     def test_nested_mapping_array_uses_step_time_length_evidence(self):
@@ -775,24 +771,28 @@ def five():
         )
 
         base_path = f"incentives[{round_number}][{gauge}]"
-        self.assertEqual(changes[0].variable_path, base_path)
+        length_path = f"{base_path} (array length)"
+        element_paths = [
+            *(f"{base_path}[0].{name}" for name, _ in member_specs[:-1]),
+            f"{base_path}[0].excluded (array length)",
+        ]
+        self.assertEqual(changes[0].variable_path, length_path)
         self.assertEqual(
             [change.variable_path for change in changes[1:8]],
-            [f"{base_path}[0].{name}" for name, _ in member_specs],
+            element_paths,
         )
         self.assertTrue(all(change.variable is incentives for change in changes[:8]))
-        self.assertTrue(all(change.array_index == 0 for change in changes[1:8]))
         self.assertTrue(
-            all(change.encoding == "mapping_to_array" for change in changes[1:8])
+            all(change.word.array_index == 0 for change in changes[1:8])
         )
         self.assertIsNone(changes[8].variable)
         self.assertIsNone(changes[8].variable_path)
 
-        slot_responses = _group_changes_by_slot(changes, layout)
-        self.assertEqual(slot_responses[0].variable_path, base_path)
+        slot_responses = group_changes_by_slot(changes)
+        self.assertEqual(slot_responses[0].variable_path, length_path)
         self.assertEqual(
             [slot.variable_path for slot in slot_responses[1:8]],
-            [f"{base_path}[0].{name}" for name, _ in member_specs],
+            element_paths,
         )
         self.assertTrue(
             all(slot.variable_name == "incentives" for slot in slot_responses[:8])
@@ -834,6 +834,7 @@ def five():
                 inner_type.id: inner_type,
                 outer_type.id: outer_type,
             },
+            language="Vyper",
         )
         owner = "0x" + "11" * 20
         spender = "0x" + "22" * 20
@@ -847,14 +848,10 @@ def five():
             inner_hash: "0x" + inner_preimage.hex(),
         }
 
-        match = SlotPathResolver().try_match_slot_from_preimage(
-            inner_hash,
-            lookup[inner_hash],
-            layout,
-            lookup,
+        self.assertEqual(
+            resolve(layout, inner_hash, lookup).path,
+            f"allowance[{owner}][{spender}]",
         )
-
-        self.assertEqual(match["path"], f"allowance[{owner}][{spender}]")
 
     def test_inferred_vyper_layout_is_rejected_when_trace_mapping_base_disagrees(self):
         value_type = StorageType("Roles", "Roles", "value", "inplace", 32)
@@ -888,35 +885,29 @@ def five():
         slot = "0x" + Web3.keccak(preimage).hex()
         raw_changes = [(slot, "0x" + "00" * 32, "0x" + "01" * 32, 1, 1)]
         lookup = {slot: "0x" + preimage.hex()}
+        preimages = PreimageIndex.from_hex(lookup)
 
-        self.assertEqual(
-            TransactionAnalysisService._vyper_layout_evidence_conflicts(
-                layout,
+        def conflicts():
+            return TransactionAnalysisService._vyper_layout_evidence_conflicts(
+                SlotResolver(layout, preimages),
                 raw_changes,
-                lookup,
-            ),
-            [24],
-        )
+                preimages,
+            )
+
+        self.assertEqual(conflicts(), [24])
         tracer = TransactionAnalysisService(None, Settings(), TypeDecoder())
         self.assertIsNone(
             tracer._decode_changes(raw_changes, layout, lookup)[0].variable_path
         )
 
         variable.slot = 24
-        self.assertEqual(
-            TransactionAnalysisService._vyper_layout_evidence_conflicts(
-                layout,
-                raw_changes,
-                lookup,
-            ),
-            [],
-        )
+        self.assertEqual(conflicts(), [])
         self.assertEqual(
             tracer._decode_changes(raw_changes, layout, lookup)[0].variable_path,
             f"roles[{account}]",
         )
 
-    def test_struct_offset_search_does_not_scan_every_observed_preimage(self):
+    def test_struct_offset_search_reads_only_the_nearest_preimages(self):
         value_type = StorageType("t_uint256", "uint256", "value", "inplace", 32)
         struct_type = StorageType(
             "t_struct_Record",
@@ -961,21 +952,19 @@ def five():
             },
         }
 
-        class CountingResolver(SlotPathResolver):
-            calls = 0
+        reads = []
 
-            def try_match_slot_from_preimage(self, *args, **kwargs):
-                self.calls += 1
-                return super().try_match_slot_from_preimage(*args, **kwargs)
+        class CountingIndex(PreimageIndex):
+            def get(self, hashed):
+                reads.append(hashed)
+                return super().get(hashed)
 
-        resolver = CountingResolver()
-        matches = list(
-            resolver.find_struct_offset_matches(base_hash + 2, layout, lookup)
+        word = SlotResolver(layout, CountingIndex.from_hex(lookup)).resolve(
+            base_hash + 2
         )
 
-        self.assertEqual(len(matches), 1)
-        self.assertEqual(matches[0][0], 2)
-        self.assertLessEqual(resolver.calls, 2)
+        self.assertEqual(word.path, "records[0x" + "11" * 20 + "].target")
+        self.assertEqual(reads, [base_hash])
 
     def test_nested_mapping_inside_mapping_struct_resolves_inner_struct_field(self):
         uint_type = StorageType("t_uint256", "uint256", "value", "inplace", 32)
@@ -1062,30 +1051,7 @@ def five():
             f"0x{method_hash:064x}": "0x" + inner_preimage.hex(),
         }
 
-        resolver = SlotPathResolver()
-        matches = list(
-            resolver.find_struct_offset_matches(target_slot, layout, lookup)
-        )
-
-        self.assertEqual(len(matches), 1)
-        offset, base_match = matches[0]
-        self.assertEqual(offset, 3)
-        self.assertEqual(
-            base_match["path"],
-            f"policy[{owner}].methods[0x{selector.hex()}]",
-        )
-        field_name, field_type = resolver.resolve_match_struct_field(
-            base_match,
-            offset,
-            layout,
-        )
-        self.assertEqual(field_name, "lastExecutionTimestamp")
-        self.assertIs(field_type, uint_type)
-
         tracer = TransactionAnalysisService(object(), Settings(), TypeDecoder())
-        tracer.slot_resolver.get_struct_offsets = Mock(
-            wraps=tracer.slot_resolver.get_struct_offsets
-        )
         decoded = tracer._decode_changes(
             [
                 (
@@ -1104,9 +1070,9 @@ def five():
             decoded[0].variable_path,
             f"policy[{owner}].methods[0x{selector.hex()}].lastExecutionTimestamp",
         )
-        self.assertEqual(decoded[0].value_type, uint_type.id)
+        self.assertEqual(decoded[0].word.struct_field, "lastExecutionTimestamp")
+        self.assertIs(decoded[0].word.type_info, uint_type)
         self.assertEqual(decoded[0].new_decoded.decoded, 1780454411)
-        tracer.slot_resolver.get_struct_offsets.assert_called_once_with(layout)
 
 
 class DynamicBytesResolutionTests(unittest.TestCase):
@@ -1177,15 +1143,15 @@ class DynamicBytesResolutionTests(unittest.TestCase):
         )
         self.assertEqual(
             [
-                (change.data_part_index, change.data_part_count)
-                for change in changes
+                (change.word.data_index, change.word.data_count)
+                for change in changes[:2]
             ],
-            [(0, 2), (1, 2), (None, None)],
+            [(0, 2), (1, 2)],
         )
         self.assertEqual(changes[0].new_decoded.decoded, first_word.decode())
         self.assertEqual(changes[1].new_decoded.decoded, "posit")
 
-        grouped = _group_changes_by_slot(changes, layout)
+        grouped = group_changes_by_slot(changes)
         self.assertEqual(
             [
                 (slot.variable_name, slot.data_part_index, slot.data_part_count)
@@ -1194,18 +1160,25 @@ class DynamicBytesResolutionTests(unittest.TestCase):
             [("_name", 0, 2), ("_name", 1, 2), (None, None, None)],
         )
 
-        resolver = SlotPathResolver()
-        index = resolver.build_dynamic_bytes_index(layout)
-        self.assertIsNone(
-            resolver.try_match_dynamic_bytes_slot(data_start + 1, index)
-        )
-        self.assertIsNone(
-            resolver.try_match_dynamic_bytes_slot(
-                data_start,
-                index,
-                lambda _: 10,
-            )
-        )
+        def write(index, step, timelines):
+            return tracer._decode_changes(
+                [
+                    (
+                        f"0x{data_start + index:064x}",
+                        "0x" + "00" * 32,
+                        "0x" + first_word.hex(),
+                        1,
+                        step,
+                    )
+                ],
+                layout,
+                storage_timelines=timelines,
+            )[0].word
+
+        # Without a header only the root is certain, and a short header proves
+        # that no data words exist.
+        self.assertIsNone(write(1, 20, None))
+        self.assertIsNone(write(0, 20, {variable.slot: (10, ())}))
 
         mixed = tracer._decode_changes(
             [
@@ -1290,7 +1263,7 @@ class DynamicBytesResolutionTests(unittest.TestCase):
         )
         self.assertEqual(
             [
-                (change.data_part_index, change.data_part_count)
+                (change.word.data_index, change.word.data_count)
                 for change in changes
             ],
             [(0, 2), (1, 2)],
@@ -1386,10 +1359,9 @@ class PackedArrayLayoutTests(unittest.TestCase):
         )
 
     def test_static_array_span_uses_packed_slot_count(self):
-        index = LayoutIndex(self.layout)
-        self.assertIsNotNone(index.first_at(5))
-        self.assertIsNotNone(index.first_at(6))
-        self.assertIsNone(index.first_at(7))
+        self.assertIsNotNone(resolve(self.layout, 5))
+        self.assertIsNotNone(resolve(self.layout, 6))
+        self.assertIsNone(resolve(self.layout, 7))
 
     def test_nested_struct_array_uses_outer_length_and_decodes_element(self):
         array_id = (
@@ -1482,8 +1454,8 @@ class PackedArrayLayoutTests(unittest.TestCase):
         )
 
         self.assertEqual(changes[0].variable_path, "observations[2]")
-        self.assertEqual(changes[0].array_index, 2)
-        self.assertEqual(changes[0].element_type_id, struct_id)
+        self.assertEqual(changes[0].word.array_index, 2)
+        self.assertEqual(changes[0].word.struct.id, struct_id)
         self.assertEqual(
             changes[0].new_decoded.decoded,
             {
@@ -1493,7 +1465,7 @@ class PackedArrayLayoutTests(unittest.TestCase):
             },
         )
 
-        grouped = _group_changes_by_slot(changes, layout)
+        grouped = group_changes_by_slot(changes)
         self.assertEqual(
             [field.name for field in grouped[0].packed_fields],
             [
@@ -1505,88 +1477,62 @@ class PackedArrayLayoutTests(unittest.TestCase):
         self.assertEqual(grouped[0].struct_definition.name, "Observation")
 
     def test_every_element_in_packed_word_has_exact_offset(self):
-        locations = self.layout.get_static_array_locations(self.variable, 5)
-        self.assertEqual([index for index, _ in locations], list(range(8)))
-        self.assertEqual([location.byte_offset for _, location in locations], list(range(0, 32, 4)))
+        word = resolve(self.layout, 5)
+        self.assertEqual(word.path, "values")
+        self.assertEqual(
+            [(field.name, field.offset, field.size) for field in word.fields],
+            [(f"[{index}]", index * 4, 4) for index in range(8)],
+        )
 
-        tail = self.layout.get_static_array_locations(self.variable, 6)
-        self.assertEqual([index for index, _ in tail], [8, 9])
-        self.assertEqual([location.byte_offset for _, location in tail], [0, 4])
+        tail = resolve(self.layout, 6)
+        self.assertEqual(tail.paths, ("values[8]", "values[9]"))
+        self.assertEqual([field.offset for field in tail.fields], [0, 4])
 
     def test_dynamic_array_location_uses_same_packing(self):
         packing = array_packing(self.element)
         self.assertEqual((packing.location(100, 9).slot, packing.location(100, 9).byte_offset), (101, 4))
 
-    def test_bounded_vyper_dynamic_array_does_not_claim_unrelated_high_slot(self):
+    def test_vyper_dynamic_array_stores_one_element_per_slot_after_its_length(self):
         dynamic_array = StorageType(
             id="DynArray[uint32, 10]",
             label="DynArray[uint32, 10]",
             kind="array",
             encoding="dynamic_array",
-            num_bytes=96,
+            num_bytes=352,
             element_type="t_uint32",
             array_length=10,
         )
-        variable = StorageVariable(
-            name="values",
-            slot=3,
-            offset=0,
-            size=96,
-            type_id=dynamic_array.id,
-            label=dynamic_array.label,
-        )
+        variables = [
+            StorageVariable(name, slot, 0, 352, dynamic_array.id, dynamic_array.label)
+            for name, slot in (("values", 3), ("after", 14))
+        ]
         layout = StorageLayout(
             contract_name="BoundedDynamic",
-            variables=[variable],
+            variables=variables,
             types={self.element.id: self.element, dynamic_array.id: dynamic_array},
-        )
-        resolver = SlotPathResolver()
-        index = resolver.build_dynamic_array_index(layout)
-        data_start = next(iter(index))
-
-        self.assertIsNotNone(
-            resolver.try_match_dynamic_array_slot(data_start + 1, layout, index)
-        )
-        self.assertIsNone(
-            resolver.try_match_dynamic_array_slot(data_start + 2, layout, index)
+            language="Vyper",
         )
 
-    def test_mapping_array_roots_are_reused_without_resorting(self):
-        class NoIterationIndex(dict):
-            def __iter__(self):
-                raise AssertionError("mapping roots must be precomputed")
+        self.assertEqual(resolve(layout, 3).path, "values (array length)")
+        self.assertEqual(resolve(layout, 4).path, "values[0]")
+        self.assertEqual(resolve(layout, 13).path, "values[9]")
+        self.assertEqual(resolve(layout, 14).path, "after (array length)")
+        # Unlike Solidity, nothing lives at the hash of the length slot.
+        root = Web3.keccak(encode(["uint256"], [3]))
+        lookup = {"0x" + root.hex(): "0x" + encode(["uint256"], [3]).hex()}
+        self.assertIsNone(resolve(layout, "0x" + root.hex(), lookup))
 
-            def items(self):
-                raise AssertionError("mapping roots must be precomputed")
-
-        variable = StorageVariable(
-            "values",
-            0,
-            0,
-            32,
-            self.array.id,
-            self.array.label,
-        )
-        index = NoIterationIndex({
-            100: {
-                "array_length": 10,
-                "array_packing": array_packing(self.element),
-                "base_slot": 0,
-                "element_type": self.element,
-                "key": "1",
-                "path": "values[1]",
-                "variable": variable,
-            }
-        })
-
-        match = SlotPathResolver().try_match_mapping_to_array_slot(
-            100,
-            self.layout,
-            index,
-            (100,),
+    def test_vyper_static_array_never_packs_elements(self):
+        layout = StorageLayout(
+            contract_name="Unpacked",
+            variables=[self.variable],
+            types=self.layout.types,
+            language="Vyper",
         )
 
-        self.assertEqual(match["path"], "values[1] (packed word)")
+        self.assertEqual(resolve(layout, 5).path, "values[0]")
+        self.assertEqual(resolve(layout, 14).path, "values[9]")
+        self.assertIsNone(resolve(layout, 15))
 
     def test_unbounded_dynamic_array_slots_require_proven_length(self):
         dynamic_array = StorageType(
@@ -1627,17 +1573,6 @@ class PackedArrayLayoutTests(unittest.TestCase):
         self.assertEqual(len(changes), 1)
         self.assertIsNone(changes[0].variable)
         self.assertIsNone(changes[0].variable_path)
-        self.assertIsNone(changes[0].array_index)
-        index = SlotPathResolver().build_dynamic_array_index(layout)
-        self.assertIn(data_start, index)
-        self.assertIsNone(
-            SlotPathResolver().try_match_dynamic_array_slot(
-                data_start,
-                layout,
-                index,
-            )
-        )
-
         changes = tracer._decode_changes(
             [
                 (
@@ -1651,7 +1586,17 @@ class PackedArrayLayoutTests(unittest.TestCase):
             layout,
             storage_timelines={3: (2, ())},
         )
-        self.assertEqual([change.variable_path for change in changes], ["values[1]"])
+        # Both live elements share the word; the six beyond the length do not.
+        self.assertEqual(changes[0].word.paths, ("values[0]", "values[1]"))
+        self.assertEqual(changes[0].new_decoded.decoded, {"[0]": 0, "[1]": 7})
+
+        grouped = group_changes_by_slot(changes)[0]
+        self.assertEqual(grouped.variable_path, "values")
+        self.assertEqual(grouped.resolved_paths, ["values[0]", "values[1]"])
+        self.assertEqual(
+            [(field.name, field.after.value_decoded) for field in grouped.packed_fields],
+            [("[0]", 0), ("[1]", 7)],
+        )
 
     def test_mixed_step_time_array_bounds_leave_grouped_slot_raw(self):
         dynamic_array = StorageType(
@@ -1701,6 +1646,52 @@ class PackedArrayLayoutTests(unittest.TestCase):
 
         self.assertTrue(all(change.variable is None for change in changes))
         self.assertTrue(all(change.variable_path is None for change in changes))
+
+
+class SolidityArrayTests(unittest.TestCase):
+    def test_source_array_elements_never_straddle_a_word(self):
+        parser = NamespaceStorageParser()
+        for type_name, slots in (
+            ("address[3]", 3),
+            ("uint96[5]", 3),
+            ("uint8[33]", 2),
+            ("uint256[4]", 4),
+        ):
+            with self.subTest(type_name=type_name):
+                self.assertEqual(
+                    parser._get_complex_type_slots(type_name, {}, {}), slots
+                )
+                types = {}
+                type_id = parser._ensure_source_type(type_name, types, {})
+                self.assertEqual(types[type_id].num_bytes, slots * 32)
+
+    def test_a_type_merely_named_array_is_not_an_array(self):
+        parser = LayoutParser()
+        types = parser._parse_types(
+            {
+                "t_struct(ArrayInfo)5_storage": {
+                    "encoding": "inplace",
+                    "label": "struct ArrayInfo",
+                    "numberOfBytes": "32",
+                    "members": [
+                        {
+                            "label": "size",
+                            "slot": "0",
+                            "offset": 0,
+                            "type": "t_uint256",
+                        }
+                    ],
+                },
+                "t_uint256": {
+                    "encoding": "inplace",
+                    "label": "uint256",
+                    "numberOfBytes": "32",
+                },
+            }
+        )
+        info = types["t_struct(ArrayInfo)5_storage"]
+        self.assertEqual(info.kind, "struct")
+        self.assertEqual([member.name for member in info.members], ["size"])
 
 
 if __name__ == "__main__":

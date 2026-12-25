@@ -1,34 +1,27 @@
 import { cn } from '@/lib/utils';
 import { ButtonHTMLAttributes, forwardRef } from 'react';
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'ghost';
+interface ButtonStyle {
+  variant?: 'primary' | 'secondary';
   size?: 'sm' | 'md';
 }
 
-export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant = 'primary', size = 'md', ...props }, ref) => {
-    return (
-      <button
-        ref={ref}
-        className={cn(
-          'inline-flex items-center justify-center border text-sm transition-colors',
-          'disabled:pointer-events-none disabled:opacity-50',
-          {
-            'bg-black text-white border-black hover:bg-gray-900': variant === 'primary',
-            'bg-white text-gray-900 border-gray-300 hover:bg-gray-100': variant === 'secondary',
-            'bg-transparent text-gray-700 border-transparent hover:bg-gray-100': variant === 'ghost',
-          },
-          {
-            'h-8 px-3': size === 'sm',
-            'h-9 px-4': size === 'md',
-          },
-          className
-        )}
-        {...props}
-      />
-    );
-  }
+/** Button appearance, also used by links that act as page actions. */
+export function buttonClass({ variant = 'secondary', size = 'md' }: ButtonStyle = {}): string {
+  return cn(
+    'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border text-sm font-medium no-underline transition-colors hover:no-underline',
+    'disabled:pointer-events-none disabled:opacity-50',
+    variant === 'primary'
+      ? 'border-black bg-black text-white hover:bg-gray-800'
+      : 'border-gray-300 bg-white text-gray-900 hover:bg-gray-100',
+    size === 'sm' ? 'h-8 px-3' : 'h-9 px-4',
+  );
+}
+
+export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & ButtonStyle>(
+  ({ className, variant = 'primary', size, ...props }, ref) => (
+    <button ref={ref} className={cn(buttonClass({ variant, size }), className)} {...props} />
+  ),
 );
 
 Button.displayName = 'Button';

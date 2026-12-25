@@ -164,7 +164,7 @@ export function ComparisonForm({
         <div className="block min-w-0">
           <label
             htmlFor="comparison-from-address"
-            className="mb-1 block text-[10px] uppercase tracking-wide text-gray-500"
+            className="mb-1 block text-2xs text-gray-500"
           >
             From
           </label>
@@ -190,7 +190,7 @@ export function ComparisonForm({
         <div className="block min-w-0">
           <label
             htmlFor="comparison-to-address"
-            className="mb-1 block text-[10px] uppercase tracking-wide text-gray-500"
+            className="mb-1 block text-2xs text-gray-500"
           >
             To
           </label>
@@ -225,7 +225,7 @@ export function ComparisonForm({
             className="inline-flex h-8 items-center text-xs text-gray-500 hover:text-gray-900"
           >
             {blocksOpen ? 'Hide blocks' : 'Specific blocks'}
-            <span className="ml-1 text-[10px]" aria-hidden="true">
+            <span className="ml-1 text-2xs" aria-hidden="true">
               {blocksOpen ? '−' : '+'}
             </span>
           </button>
@@ -238,7 +238,7 @@ export function ComparisonForm({
           <div>
             <label
               htmlFor="comparison-from-block"
-              className="mb-1 block text-[10px] uppercase tracking-wide text-gray-500"
+              className="mb-1 block text-2xs text-gray-500"
             >
               From block
             </label>
@@ -266,7 +266,7 @@ export function ComparisonForm({
           <div>
             <label
               htmlFor="comparison-to-block"
-              className="mb-1 block text-[10px] uppercase tracking-wide text-gray-500"
+              className="mb-1 block text-2xs text-gray-500"
             >
               To block
             </label>

@@ -30,45 +30,27 @@ export function contractDisplayLabel(contract: ContractHistoryResponse): string 
   return 'Verified source, no layout';
 }
 
-export function contractActivityStatus(
-  contract: ContractHistoryResponse,
-): string | null {
-  const status = contractResolutionStatus(contract);
-  if (status === 'timed_out' || status === 'failed' || status === 'not_resolved') {
-    return contract.layout_available
-      ? 'partial resolution'
-      : 'partial resolution · raw slots';
-  }
-  if (!contract.layout_available) {
-    return contract.is_verified || Boolean(contract.name)
-      ? 'layout unavailable · raw slots'
-      : 'raw slots';
-  }
-  if (!contract.name) return 'layout available';
-  return null;
-}
-
 export function contractResolutionNotice(
   contract: ContractHistoryResponse,
 ): string | null {
   const status = contractResolutionStatus(contract);
   if (status === 'not_resolved') {
-    return 'Contract resolution was not completed within this request. Raw slots are shown.';
+    return 'Name and layout lookup did not finish, showing raw slots.';
   }
   if (status === 'timed_out') {
-    return 'Contract resolution timed out. Retrying may recover names or variables.';
+    return 'Name and layout lookup timed out. Retrying may recover them.';
   }
   if (status === 'failed') {
-    return 'Contract resolution failed temporarily. Retrying may recover names or variables.';
+    return 'Name and layout lookup failed. Retrying may recover them.';
   }
   if (status === 'no_verified_source') {
-    return 'No verified source or reusable storage layout was found. Raw slots are shown.';
+    return 'No verified source, showing raw slots.';
   }
-  if (!contract.layout_available && contract.is_verified) {
-    return 'Verified source found, but no usable storage layout was produced. Raw slots are shown.';
+  if (!contract.layout_available) {
+    return 'Layout unavailable, showing raw slots.';
   }
   if (!contract.name && contract.layout_available) {
-    return 'Storage layout is available; the contract name is unavailable.';
+    return 'Contract name unavailable.';
   }
   return null;
 }

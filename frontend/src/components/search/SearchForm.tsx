@@ -1,43 +1,55 @@
-"use client";
+'use client';
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { Input } from "@/components/ui/Input";
-import { Button } from "@/components/ui/Button";
-import { inspectionPath } from "@/lib/navigation";
+import { FormEvent, useState } from 'react';
+import { Search } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { Button } from '@/components/ui/Button';
+import { inspectionPath } from '@/lib/navigation';
+import { cn } from '@/lib/utils';
 
 export function SearchForm() {
   const router = useRouter();
-  const [address, setAddress] = useState("");
-  const [error, setError] = useState("");
+  const [value, setValue] = useState('');
+  const [invalid, setInvalid] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-
-    const value = address.trim();
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
     const destination = inspectionPath(value);
     if (!destination) {
-      setError("Enter a contract address or transaction hash");
+      setInvalid(true);
       return;
     }
     router.push(destination);
   };
 
   return (
-    <form onSubmit={handleSubmit} className="w-full max-w-xl space-y-4">
-      <Input
-        value={address}
-        onChange={(e) => setAddress(e.target.value)}
-        placeholder="Contract address or transaction hash (0x...)"
-        className="font-mono"
-      />
-
-      {error && <p className="text-red text-sm">{error}</p>}
-
-      <Button type="submit" variant="secondary" className="w-full">
-        Analyze Storage
-      </Button>
+    <form onSubmit={handleSubmit}>
+      <div
+        className={cn(
+          'flex h-[52px] items-center gap-3 rounded-lg border bg-white pl-4 pr-2 focus-within:border-gray-900',
+          invalid ? 'border-red' : 'border-gray-300',
+        )}
+      >
+        <Search aria-hidden="true" size={18} strokeWidth={1.75} className="hidden shrink-0 text-gray-400 sm:block" />
+        <input
+          value={value}
+          onChange={(event) => {
+            setValue(event.target.value);
+            setInvalid(false);
+          }}
+          aria-label="Contract address or transaction hash"
+          aria-invalid={invalid}
+          aria-describedby={invalid ? 'search-error' : undefined}
+          placeholder="0x address or transaction hash"
+          autoComplete="off"
+          spellCheck={false}
+          className="h-full min-w-0 flex-1 bg-transparent font-mono text-sm text-gray-900 placeholder:text-gray-400 focus-visible:outline-none focus-visible:ring-0"
+        />
+        <Button type="submit">Inspect</Button>
+      </div>
+      {invalid && (
+        <p id="search-error" className="mt-2 text-red">Enter a contract address or transaction hash</p>
+      )}
     </form>
   );
 }

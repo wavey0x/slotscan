@@ -1,4 +1,4 @@
-"""Immutable, exact lookup primitives derived from compiler storage layouts."""
+"""Exact array placement and storage location primitives."""
 
 from __future__ import annotations
 
@@ -6,8 +6,7 @@ from dataclasses import dataclass
 from enum import Enum
 from math import ceil
 
-from app.models.domain import StorageLayout, StorageType, StorageVariable
-from app.utils.vyper import LEGACY_HASHED_STORAGE
+from app.models.domain import StorageType
 
 
 class StorageNamespace(str, Enum):
@@ -109,59 +108,3 @@ def array_packing(element_type: StorageType | None) -> ArrayPacking:
         elements_per_slot=1,
         slots_per_element=max(1, ceil(element_size / 32)),
     )
-
-
-@dataclass(frozen=True)
-class IndexedVariable:
-    variable: StorageVariable
-    type_info: StorageType
-    start_slot: int
-    end_slot: int
-    array_packing: ArrayPacking | None = None
-
-
-class LayoutIndex:
-    """Immutable slot-range index for direct compiler-declared locations."""
-
-    def __init__(self, layout: StorageLayout):
-        entries: list[IndexedVariable] = []
-        for variable in layout.variables:
-            type_info = layout.get_type(variable.type_id)
-            if type_info is None:
-                continue
-
-            packing = None
-            if layout.storage_scheme == LEGACY_HASHED_STORAGE:
-                # Pre-0.2.13 Vyper assigns one top-level salt slot to every
-                # declaration and hashes each composite descent.
-                slot_count = 1
-            elif (
-                type_info.encoding == "inplace"
-                and type_info.array_length is not None
-                and type_info.element_type
-                and type_info.element_type.lower() not in {"string", "bytes"}
-            ):
-                packing = array_packing(layout.get_type(type_info.element_type))
-                slot_count = packing.slot_count(type_info.array_length)
-            elif type_info.encoding in {"mapping", "dynamic_array"}:
-                slot_count = 1
-            else:
-                slot_count = max(1, ceil((variable.size or type_info.num_bytes or 32) / 32))
-
-            entries.append(
-                IndexedVariable(
-                    variable=variable,
-                    type_info=type_info,
-                    start_slot=variable.slot,
-                    end_slot=variable.slot + slot_count,
-                    array_packing=packing,
-                )
-            )
-
-        self._entries = tuple(entries)
-
-    def variables_at(self, slot: int) -> tuple[IndexedVariable, ...]:
-        return tuple(entry for entry in self._entries if entry.start_slot <= slot < entry.end_slot)
-
-    def first_at(self, slot: int) -> IndexedVariable | None:
-        return next(iter(self.variables_at(slot)), None)

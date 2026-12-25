@@ -2,19 +2,32 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { EntityHeader } from '@/components/layout/EntityHeader';
+import {
+  EntityHeader,
+  ExplorerButton,
+  MetadataItem,
+  StatusPill,
+} from '@/components/layout/EntityHeader';
 import { LayoutTable } from '@/components/layout/LayoutTable';
+import { buttonClass } from '@/components/ui/Button';
 import { CopyButton } from '@/components/ui/CopyButton';
 import { Loading } from '@/components/ui/Loading';
+import { Notice } from '@/components/ui/Notice';
+import { FilterInput, Toolbar } from '@/components/ui/Toolbar';
 import { ViewSwitch } from '@/components/ui/ViewSwitch';
 import { APIError } from '@/lib/api';
 import { getAddressExplorerUrl, getBlockExplorerUrl } from '@/lib/constants';
 import { useStorageView } from '@/lib/hooks/useStorageView';
+import { useValueMode } from '@/lib/hooks/useValueMode';
 import {
   saveRecentInspection,
   truncateAddress,
+  truncateHash,
   updateRecentSearchName,
 } from '@/lib/utils';
+
+/** Below this a filter costs more attention than it saves. */
+const FILTER_MIN_VARIABLES = 8;
 
 interface ContractPageProps {
   chain: string;
@@ -29,6 +42,7 @@ function addressLink(chain: string, value: string, copyLabel: string) {
         target="_blank"
         rel="noopener noreferrer"
         title={value}
+        className="font-mono text-xs text-gray-500"
       >
         {truncateAddress(value)}
       </a>
@@ -43,18 +57,23 @@ export function ContractPage({ chain, address }: ContractPageProps) {
     isLoading,
     isFetching,
     error,
+    refetch,
   } = useStorageView(chain, address, 'latest');
-  const [showHex, setShowHex] = useState(false);
+  const [valueMode, selectValueMode] = useValueMode();
+  const [filter, setFilter] = useState('');
   const contract = view?.contract;
   const displayName = contract?.name || null;
 
+  const isLoaded = Boolean(contract);
+
   useEffect(() => {
+    if (!isLoaded) return;
     saveRecentInspection({
       chain,
       kind: 'contract',
       value: address,
     });
-  }, [address, chain]);
+  }, [address, chain, isLoaded]);
 
   useEffect(() => {
     if (displayName) {
@@ -71,138 +90,154 @@ export function ContractPage({ chain, address }: ContractPageProps) {
       ? error.message
       : 'The contract storage view could not be loaded.';
     return (
-      <div className="border border-gray-300 p-5">
-        <div className="mb-1 text-sm text-gray-900">Storage view unavailable</div>
-        <p className="text-xs text-gray-500">{message}</p>
-      </div>
+      <Notice title="Storage view unavailable">
+        <p>{message}</p>
+        <button
+          type="button"
+          onClick={() => { void refetch(); }}
+          disabled={isFetching}
+          aria-busy={isFetching}
+          className="mt-3 text-gray-900 underline underline-offset-2 disabled:text-gray-500"
+        >
+          {isFetching ? 'Retrying…' : 'Retry'}
+        </button>
+      </Notice>
     );
   }
 
   const isDelegated = !contract!.is_proxy
     && contract!.effective_code_address.toLowerCase() !== contract!.storage_address.toLowerCase();
-  const statuses = [
-    isDelegated ? 'Delegated EOA' : null,
-    contract!.is_proxy ? 'Proxy' : null,
-    contract!.is_verified ? 'Verified' : 'Unverified',
-  ].filter(Boolean);
-  const addressIdentifier = (
-    <span className="inline-flex min-w-0 items-center gap-0.5">
-      <a
-        href={getAddressExplorerUrl(chain, address)}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="truncate font-mono"
-        title={address}
-      >
-        {truncateAddress(address)}
-      </a>
-      <CopyButton value={address} label="Copy contract address" />
-    </span>
-  );
-  const metadata = isDelegated ? (
-    <span className="flex flex-wrap gap-x-5 gap-y-1">
-      <span>Storage at {addressLink(chain, contract!.storage_address, 'Copy storage address')}</span>
-      <span>
-        Executing code from{' '}
-        {addressLink(chain, contract!.effective_code_address, 'Copy delegate address')}
-      </span>
-    </span>
-  ) : contract!.is_proxy ? (
-    <span>
-      Implementation{' '}
-      {addressLink(chain, contract!.effective_code_address, 'Copy implementation address')}
-    </span>
-  ) : undefined;
   const blockNumber = BigInt(view.block_ref.number).toString();
+  const layoutSource = contract!.layout_provenance === 'bytecode_equivalent'
+    ? contract!.layout_source_address
+    : null;
+  const variableCount = view.layout.variables.length;
+  const hasLayout = view.layout.status === 'ok' && Boolean(view.layout_id);
 
   return (
     <>
       <EntityHeader
-        kind="addr"
-        title={displayName || addressIdentifier}
-        identifier={displayName ? addressIdentifier : undefined}
-        status={statuses.join(' · ')}
-        meta={metadata}
-      />
-
-      <section>
-        <div className="mb-4">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-            <h2 className="text-base font-medium text-gray-900">Storage layout</h2>
+        title={(
+          <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight sm:text-2xl">
+            {displayName ?? <span className="font-mono">{truncateAddress(address)}</span>}
+          </h1>
+        )}
+        status={(
+          <>
+            {isDelegated && <StatusPill>Delegated EOA</StatusPill>}
+            {contract!.is_proxy && <StatusPill>Proxy</StatusPill>}
+            {contract!.is_verified
+              ? <StatusPill tone="ok">Verified</StatusPill>
+              : <StatusPill>Unverified</StatusPill>}
+          </>
+        )}
+        actions={(
+          <>
             <Link
               href={`/${chain}/compare?from=${encodeURIComponent(address)}`}
               aria-label="Compare storage layout"
-              className="text-[10px] text-gray-500 transition-colors hover:text-gray-900 focus-visible:text-gray-900"
+              className={buttonClass({ size: 'sm' })}
             >
-              Compare
+              Compare with…
             </Link>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 text-[10px] text-gray-500">
+            <ExplorerButton href={getAddressExplorerUrl(chain, address)} />
+          </>
+        )}
+        meta={(
+          <>
+            <span className="inline-flex min-w-0 items-center gap-1 font-mono text-xs" title={address}>
+              <span className="hidden sm:inline">{address}</span>
+              <span className="sm:hidden">{truncateHash(address, 8)}</span>
+              <CopyButton value={address} label="Copy contract address" />
+            </span>
+            {isDelegated && (
+              <>
+                <MetadataItem label="Storage at">
+                  {addressLink(chain, contract!.storage_address, 'Copy storage address')}
+                </MetadataItem>
+                <MetadataItem label="Executing code from">
+                  {addressLink(chain, contract!.effective_code_address, 'Copy delegate address')}
+                </MetadataItem>
+              </>
+            )}
+            {contract!.is_proxy && (
+              <MetadataItem label="Implementation">
+                {addressLink(chain, contract!.effective_code_address, 'Copy implementation address')}
+              </MetadataItem>
+            )}
+            {layoutSource && (
+              <MetadataItem label="Layout from verified bytecode-equivalent">
+                {addressLink(chain, layoutSource, 'Copy layout source address')}
+              </MetadataItem>
+            )}
+          </>
+        )}
+      />
+
+      <section>
+        <Toolbar testId="layout-controls">
+          <div className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-0.5 text-gray-400 sm:mr-auto sm:w-auto">
+            <h2 className="text-sm font-semibold">Storage layout</h2>
             <span>
-              Block{' '}
+              {variableCount} {variableCount === 1 ? 'variable' : 'variables'} at block{' '}
               <a
                 href={getBlockExplorerUrl(chain, blockNumber)}
                 target="_blank"
                 rel="noopener noreferrer"
+                className="text-gray-500"
               >
-                {BigInt(blockNumber).toLocaleString()}
+                {BigInt(blockNumber).toLocaleString('en-US')}
               </a>
             </span>
-            <span>{view.layout.variables.length} variables</span>
-            {contract!.layout_provenance === 'bytecode_equivalent'
-              && contract!.layout_source_address && (
-              <span>
-                Layout from verified bytecode-equivalent{' '}
-                {addressLink(
-                  chain,
-                  contract!.layout_source_address,
-                  'Copy layout source address',
-                )}
-              </span>
-            )}
             {isFetching && <span>Refreshing…</span>}
             {error && <span className="text-red">Refresh failed · showing last exact block</span>}
           </div>
-        </div>
-
-        <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-gray-300 pb-3">
+          {hasLayout && variableCount > FILTER_MIN_VARIABLES && (
+            <FilterInput
+              className="flex-1 sm:flex-[0_1_13rem]"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              aria-label="Filter variables"
+              placeholder="Filter variables"
+            />
+          )}
           <ViewSwitch
             label="Values"
-            value={showHex ? 'hex' : 'decoded'}
+            className="flex-1 sm:flex-none"
+            value={valueMode}
             options={[
               { value: 'decoded', label: 'Decoded' },
               { value: 'hex', label: 'Hex' },
             ]}
-            onChange={(value) => setShowHex(value === 'hex')}
-            showLabel={false}
+            onChange={selectValueMode}
           />
-        </div>
+        </Toolbar>
 
-        {view.layout.status !== 'ok' || !view.layout_id ? (
-          <div className="border border-gray-300 p-5">
-            <div className="mb-1 text-sm text-gray-900">Storage layout unavailable</div>
-            <p className="text-xs text-gray-500">
-              {view.layout.status === 'unverified'
-                ? 'Published source code is unavailable for this contract.'
-                : 'The published source could not produce a supported storage layout.'}
-            </p>
-          </div>
+        {!hasLayout ? (
+          <Notice className="mt-4" title="Storage layout unavailable">
+            {view.layout.status === 'unverified'
+              ? 'Published source code is unavailable for this contract.'
+              : 'The published source could not produce a supported storage layout.'}
+          </Notice>
         ) : (
           <>
             {view.values.status === 'error' && (
-              <div className="mb-3 border border-red/30 p-3 text-xs text-red">
-                Values could not be read at this block. The verified layout remains available.
-              </div>
+              <Notice className="my-4" tone="error" title="Values could not be read at this block.">
+                The verified layout remains available.
+              </Notice>
             )}
             <LayoutTable
-              key={view.block_ref.hash}
-              chainId={chain}
-              address={address}
-              blockRef={view.block_ref}
-              layoutId={view.layout_id}
+              key={`${address}:${view.layout_id}`}
+              target={{
+                chainId: chain,
+                address,
+                blockRef: view.block_ref,
+                layoutId: view.layout_id!,
+              }}
               layout={view.layout}
               values={view.values.items}
-              showHex={showHex}
+              showHex={valueMode === 'hex'}
+              filter={filter}
             />
           </>
         )}
