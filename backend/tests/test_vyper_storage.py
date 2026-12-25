@@ -11,14 +11,18 @@ from app.services.compiled_layout import compile_layout
 from app.services.decoder import TypeDecoder
 from app.services.layout import LayoutParser
 from app.services.namespace_storage import NamespaceStorageParser
+from app.services.storage_query import StorageQueryError
 from app.services.storage_rules import _FIXTURE_BACKED_VYPER_VERSIONS
 from app.services.tracer.preimage_index import PreimageIndex
 from app.services.tracer.slot_resolver import SlotResolver
 from app.utils.vyper import parse_vyper_version
+from tests.test_storage_query import _service
 
 # Reads were recorded by overriding one slot and calling the public getter, on
 # deployed contracts where ``address`` is set and on compiled samples elsewhere.
-# ``layout`` is that compiler's own layout output.
+# ``layout`` is that compiler's own layout output. ``values`` hold every word one
+# getter call read, in a trace, and what the getter returned.
+ADDRESS = "0x" + "11" * 20
 READS = Path(__file__).parent / "fixtures" / "vyper_storage_reads.json"
 
 
@@ -78,6 +82,117 @@ class VyperBytecodeTests(unittest.IsolatedAsyncioTestCase):
                 )
             self._assert_reads(layout, case)
             compile_layout(layout)
+
+
+class VyperValueTests(unittest.IsolatedAsyncioTestCase):
+    """Contract pages and lookups show what the contract's own getters return."""
+
+    async def _layout(self, case):
+        if "layout" not in case:
+            return compile_layout(_infer(case["source"], case["version"]))
+        parser = LayoutParser()
+        with patch.object(
+            parser,
+            "_compile_vyper_with_layout",
+            AsyncMock(return_value=(case["layout"], "0x")),
+        ):
+            return compile_layout(
+                await parser.parse_vyper("P", {"P.vy": case["source"]}, case["version"])
+            )
+
+    async def _read(self, layout, name, steps, words):
+        service, attempt = _service(layout, words)
+        service.prepare = service.prepare_exact
+        declaration = next(item for item in layout.variables if item.name == name)
+        if steps:
+            result = await service.query(
+                chain_id=1,
+                address=ADDRESS,
+                block_number=123,
+                block_hash=attempt.block_ref.hash,
+                layout_id=layout.layout_id,
+                declaration_id=declaration.declaration_id,
+                steps=steps,
+            )
+            return result["items"]
+        view = await service.get_view(1, ADDRESS, 123)
+        return [
+            item
+            for item in view["values"]["items"]
+            if item["declaration_id"] == declaration.declaration_id
+        ]
+
+    async def test_text_and_structs_match_the_getters(self):
+        text_versions = set()
+        for case in VyperBytecodeTests.cases:
+            if "values" not in case:
+                continue
+            layout = await self._layout(case)
+            for value in case["values"]:
+                with self.subTest(version=case["version"], name=value["name"]):
+                    items = await self._read(
+                        layout,
+                        value["name"],
+                        value["steps"],
+                        {
+                            int(slot, 16): int(word, 16)
+                            for slot, word in value["words"].items()
+                        },
+                    )
+                    self.assertEqual(
+                        [
+                            item["value_decoded"].lower()
+                            if str(item["value_decoded"]).startswith("0x")
+                            else item["value_decoded"]
+                            for item in items
+                        ],
+                        value["value"],
+                    )
+                    if any(item["storage"] for item in items):
+                        text_versions.add(parse_vyper_version(case["version"]))
+        # No public text variable was found on a deployed 0.2.7 contract.
+        self.assertEqual(
+            _FIXTURE_BACKED_VYPER_VERSIONS - text_versions, {(0, 2, 7)}
+        )
+
+    async def test_an_empty_string_has_no_data_words(self):
+        layout = compile_layout(_infer("name: String[64]\n"))
+        [item] = await self._read(layout, "name", [], {})
+        self.assertEqual(item["value_decoded"], "")
+        self.assertEqual(
+            item["storage"],
+            {"regions": [{"role": "length", "slot": "0x0", "slot_count": "1"}]},
+        )
+
+    async def test_a_length_past_the_declared_bound_is_not_text(self):
+        layout = compile_layout(
+            _infer("name: String[64]\nnames: HashMap[uint256, String[64]]\n")
+        )
+        [item] = await self._read(layout, "name", [], {0: 65, 1: 2**255})
+        self.assertIsNone(item["value_decoded"])
+        self.assertEqual(int(item["value_encoded"], 16), 65)
+
+        slot = int.from_bytes(
+            Web3.keccak((3).to_bytes(32, "big") + (9).to_bytes(32, "big")), "big"
+        )
+        with self.assertRaises(StorageQueryError) as raised:
+            await self._read(
+                layout, "names", [{"kind": "mapping_key", "value": "9"}], {slot: 65}
+            )
+        self.assertEqual(raised.exception.code, "MALFORMED_STORAGE")
+
+    async def test_old_nested_arrays_hash_once_per_level(self):
+        # Vyper before 0.2.13 compiles ``grid[1][2]`` to hash(hash(slot) + 1) + 2.
+        layout = compile_layout(_infer("pad: uint256\ngrid: uint256[3][2]\n", "0.2.8"))
+
+        def hashed(slot):
+            return int.from_bytes(Web3.keccak(slot.to_bytes(32, "big")), "big")
+
+        steps = [{"kind": "array_index", "value": index} for index in ("1", "2")]
+        [item] = await self._read(
+            layout, "grid", steps, {hashed(hashed(1) + 1) + 2: 42}
+        )
+        self.assertEqual(item["value_decoded"], "42")
 
 
 class VyperSourceTests(unittest.TestCase):

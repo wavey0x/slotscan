@@ -135,7 +135,7 @@ def _array_layout(*, dynamic=False, base_slot=9):
     )
 
 
-def _struct_mapping_layout(*, multi_slot=False, legacy_vyper=False):
+def _struct_mapping_layout(*, multi_slot=False):
     members = [
         StorageVariable("protocolId", 0, 0, 5, "t_uint40", "uint40"),
         StorageVariable(
@@ -167,9 +167,6 @@ def _struct_mapping_layout(*, multi_slot=False, legacy_vyper=False):
     return _layout(
         StorageVariable("deployInfo", 7, 0, 32, mapping.id, mapping.label),
         {mapping.id: mapping, struct.id: struct},
-        language="Vyper" if legacy_vyper else "Solidity",
-        compiler_version="0.2.4" if legacy_vyper else "0.8.30",
-        storage_scheme="vyper_legacy_hashed" if legacy_vyper else "solidity",
     )
 
 
@@ -764,23 +761,6 @@ class StorageQueryTests(unittest.IsolatedAsyncioTestCase):
                 service,
                 layout,
                 [{"kind": "mapping_key", "value": "4"}],
-            )
-
-        self.assertEqual(raised.exception.code, "UNSUPPORTED_ACCESS")
-        self.assertEqual(attempt.calls, [])
-
-    async def test_legacy_vyper_does_not_gain_multi_word_materialization(self):
-        layout = _struct_mapping_layout(
-            multi_slot=True,
-            legacy_vyper=True,
-        )
-        service, attempt = _service(layout, {})
-
-        with self.assertRaises(StorageQueryError) as raised:
-            await _query(
-                service,
-                layout,
-                [{"kind": "mapping_key", "value": ADDRESS}],
             )
 
         self.assertEqual(raised.exception.code, "UNSUPPORTED_ACCESS")

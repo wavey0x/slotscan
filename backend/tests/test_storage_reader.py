@@ -1,5 +1,7 @@
 import unittest
 
+from web3 import Web3
+
 from app.models.domain import StorageLayout, StorageType, StorageVariable
 from app.models.errors import RPCError
 from app.services.compiled_layout import compile_layout
@@ -269,26 +271,22 @@ class ScalarReadPlanningTests(unittest.TestCase):
             [("a", "pending"), ("c", "pending"), ("b", "deferred_budget")],
         )
 
-    def test_vyper_bounded_strings_are_not_read_initially(self):
-        for version in ("0.2.4", "0.3.10"):
+    def test_vyper_strings_read_their_length_first(self):
+        hashed = int.from_bytes(Web3.keccak(bytes(32)), "big")
+        for version, length_slot in (("0.2.4", hashed), ("0.3.10", 0)):
             with self.subTest(version=version):
-                source = NamespaceStorageParser().parse_vyper_storage(
-                    {
-                        "Token.vy": (
-                            f"# @version {version}\n"
-                            "name: public(String[64])\n"
-                        )
-                    },
-                    "Token",
-                    version,
+                layout = compile_layout(
+                    NamespaceStorageParser().parse_vyper_storage(
+                        {"Token.vy": "name: public(String[64])\n"}, "Token", version
+                    )
                 )
-                layout = compile_layout(source)
 
                 plan = plan_compiled_scalar_reads(layout)
 
-                self.assertEqual(plan.words, ())
-                self.assertTrue(
-                    all(projection.status == "unsupported" for projection in plan.projections)
+                self.assertEqual(plan.words, (length_slot,))
+                self.assertEqual(
+                    [(item.slot, item.status) for item in plan.projections],
+                    [(0, "pending_dynamic")],
                 )
 
 

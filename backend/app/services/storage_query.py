@@ -6,8 +6,6 @@ from dataclasses import dataclass
 from math import ceil
 from typing import Any
 
-from web3 import Web3
-
 from app.services.compiled_layout import (
     CompiledDeclaration,
     CompiledLayout,
@@ -15,11 +13,16 @@ from app.services.compiled_layout import (
 )
 from app.services.decoder import TypeDecoder
 from app.services.storage import (
+    DynamicBytes,
     StorageReader,
+    content_slot,
+    hashed_slot,
+    is_dynamic_bytes,
     is_materializable_storage_type,
     is_one_word_scalar,
     is_queryable_storage_type,
-    is_solidity_dynamic_bytes,
+    locate_dynamic_bytes,
+    storage_region,
 )
 from app.services.storage_rules import (
     compute_solidity_mapping_slot,
@@ -87,22 +90,6 @@ def _mapping_location(
     return compute_vyper_mapping_slot(base_slot, encoded_key)
 
 
-def _hashed_root(slot: int) -> int:
-    return int.from_bytes(Web3.keccak(slot.to_bytes(32, "big")), "big")
-
-
-def _region(
-    role: str,
-    slot: int,
-    slot_count: int | None = 1,
-) -> dict[str, str | None]:
-    return {
-        "role": role,
-        "slot": hex(slot % UINT256_MODULUS),
-        "slot_count": str(slot_count) if slot_count is not None else None,
-    }
-
-
 def _provenance(
     regions: list[dict[str, str | None]],
 ) -> dict[str, list[dict[str, str | None]]] | None:
@@ -118,6 +105,7 @@ class _Leaf:
     relative_path: str
     type_info: CompiledType
     slot: int
+    word_slot: int
     byte_offset: int
 
 
@@ -129,12 +117,6 @@ class _ResolvedAccess:
     byte_offset: int
     regions: tuple[dict[str, str | None], ...]
     array_length: str | None
-
-
-@dataclass(frozen=True)
-class _DynamicValue:
-    data_slots: tuple[int, ...]
-    storage: dict[str, list[dict[str, str | None]]] | None
 
 
 class StorageQueryEngine:
@@ -278,7 +260,7 @@ class StorageQueryEngine:
         scheme = self.layout.storage_rules.array_storage_scheme
         if array_type.encoding == "dynamic_array":
             if scheme == "solidity":
-                return _hashed_root(base_slot)
+                return hashed_slot(base_slot)
             if scheme == "vyper_sequential":
                 return (base_slot + 1) % UINT256_MODULUS
             raise StorageQueryError(
@@ -290,11 +272,7 @@ class StorageQueryEngine:
                 "UNSUPPORTED_ACCESS",
                 "The declaration is not a supported fixed array",
             )
-        return (
-            _hashed_root(base_slot)
-            if scheme == "vyper_legacy_hashed"
-            else base_slot
-        )
+        return content_slot(self.layout, base_slot)
 
     def _array_element_location(
         self,
@@ -313,7 +291,12 @@ class StorageQueryEngine:
                 (data_start + index // elements_per_word) % UINT256_MODULUS,
                 (index % elements_per_word) * element_size,
             )
-        stride = max(1, ceil(element_size / 32))
+        # An older Vyper element is one slot; wider contents live at its hash.
+        stride = (
+            1
+            if self.layout.storage_rules.array_storage_scheme == "vyper_legacy_hashed"
+            else max(1, ceil(element_size / 32))
+        )
         return (
             (data_start + index * stride) % UINT256_MODULUS,
             0,
@@ -334,7 +317,7 @@ class StorageQueryEngine:
 
         for step in steps:
             if current.encoding == "mapping":
-                regions.append(_region("anchor", slot))
+                regions.append(storage_region("anchor", slot))
                 assert current.key_type and current.value_type
                 value = step["value"]
                 slot = _mapping_location(
@@ -352,7 +335,7 @@ class StorageQueryEngine:
             index = _parse_uint(step["value"], "array index")
             element_type = self.layout.types[current.element_type]
             if current.encoding == "dynamic_array":
-                regions.append(_region("length", slot))
+                regions.append(storage_region("length", slot))
                 await self._read([slot])
                 current_length = int(self._words[slot], 16)
                 if index >= current_length:
@@ -381,9 +364,10 @@ class StorageQueryEngine:
             path = f"{path}[{index}]"
             current = element_type
 
-        if not is_solidity_dynamic_bytes(self.layout, current):
+        if not is_dynamic_bytes(self.layout, current):
+            entry = content_slot(self.layout, slot) if current.members else slot
             regions.append(
-                _region("entry", slot, _terminal_word_count(current))
+                storage_region("entry", entry, _terminal_word_count(current))
             )
         return _ResolvedAccess(
             path=path,
@@ -403,15 +387,17 @@ class StorageQueryEngine:
         relative_path: str = "",
         stack: tuple[str, ...] = (),
     ) -> list[_Leaf]:
-        if is_one_word_scalar(type_info) or is_solidity_dynamic_bytes(
-            self.layout,
-            type_info,
-        ):
+        if is_one_word_scalar(type_info) or is_dynamic_bytes(self.layout, type_info):
             return [
                 _Leaf(
                     relative_path=relative_path,
                     type_info=type_info,
                     slot=slot,
+                    word_slot=(
+                        slot
+                        if is_one_word_scalar(type_info)
+                        else content_slot(self.layout, slot)
+                    ),
                     byte_offset=byte_offset,
                 )
             ]
@@ -423,6 +409,7 @@ class StorageQueryEngine:
 
         leaves: list[_Leaf] = []
         next_stack = stack + (type_info.id,)
+        base = content_slot(self.layout, slot)
         for member in type_info.members:
             member_type = self.layout.get_type(member.type_id)
             if member_type is None:
@@ -438,7 +425,7 @@ class StorageQueryEngine:
             leaves.extend(
                 self._flatten(
                     member_type,
-                    (slot + member.slot) % UINT256_MODULUS,
+                    (base + member.slot) % UINT256_MODULUS,
                     member.byte_offset,
                     relative_path=member_path,
                     stack=next_stack,
@@ -458,89 +445,48 @@ class StorageQueryEngine:
             resolved.slot,
             resolved.byte_offset,
         )
-        await self._read([leaf.slot for leaf in leaves])
+        await self._read([leaf.word_slot for leaf in leaves])
 
         root_is_leaf = len(leaves) == 1 and leaves[0].relative_path == ""
-        dynamic_values: dict[int, _DynamicValue] = {}
-        dynamic_data_slots: list[int] = []
+        texts: dict[int, DynamicBytes] = {}
+        text_slots: set[int] = set()
         for index, leaf in enumerate(leaves):
-            if not is_solidity_dynamic_bytes(self.layout, leaf.type_info):
+            if not is_dynamic_bytes(self.layout, leaf.type_info):
                 continue
-            raw_word = bytes.fromhex(self._words[leaf.slot][2:])
-            prefix = list(resolved.regions) if root_is_leaf else []
             try:
-                length, is_inline = self.decoder.inspect_dynamic_bytes_slot(
-                    raw_word
+                text = locate_dynamic_bytes(
+                    self.layout,
+                    leaf.type_info,
+                    leaf.word_slot,
+                    self._words[leaf.word_slot],
                 )
             except ValueError as exc:
                 raise StorageQueryError(
                     "MALFORMED_STORAGE",
                     f"{leaf.relative_path or resolved.path} has an invalid dynamic header",
                 ) from exc
-            if is_inline:
-                dynamic_values[index] = _DynamicValue(
-                    data_slots=(),
-                    storage=_provenance(
-                        prefix + [_region("inline", leaf.slot)]
-                    ),
-                )
-                continue
-
-            required_words = (length + 31) // 32
-            pending_unique = len(set(dynamic_data_slots))
-            if (
-                required_words
-                > self.max_words - len(self._words) - pending_unique
-            ):
+            if text.data_words > self.max_words - len(self._words) - len(text_slots):
                 raise StorageQueryError(
                     "QUERY_TOO_LARGE",
                     f"Query exceeds the {self.max_words}-word read limit",
                 )
-            data_start = _hashed_root(leaf.slot)
-            data_slots = tuple(
-                (data_start + offset) % UINT256_MODULUS
-                for offset in range(required_words)
-            )
-            dynamic_data_slots.extend(data_slots)
-            dynamic_values[index] = _DynamicValue(
-                data_slots=data_slots,
-                storage=_provenance(
-                    prefix
-                    + [
-                        _region("length", leaf.slot),
-                        _region("data", data_start, required_words),
-                    ]
-                ),
-            )
+            texts[index] = text
+            text_slots.update(text.data_slots())
 
-        await self._read(dynamic_data_slots)
+        await self._read(sorted(text_slots))
 
         items: list[dict[str, Any]] = []
         for index, leaf in enumerate(leaves):
-            raw_word = self._words[leaf.slot]
-            storage = None
+            raw_word = self._words[leaf.word_slot]
+            regions = list(resolved.regions) if root_is_leaf else []
             decoded_wire = None
-            if index in dynamic_values:
-                dynamic = dynamic_values[index]
-                storage = dynamic.storage
-                try:
-                    decoded = self.decoder.decode_dynamic_bytes_value(
-                        bytes.fromhex(raw_word[2:]),
-                        [
-                            bytes.fromhex(self._words[slot][2:])
-                            for slot in dynamic.data_slots
-                        ],
-                        leaf.type_info.label,
-                    )
-                except Exception as exc:
-                    raise StorageQueryError(
-                        "MALFORMED_STORAGE",
-                        f"{leaf.relative_path or resolved.path} could not be decoded",
-                    ) from exc
-                decoded_wire = wire_decoded(decoded.decoded)
+            if index in texts:
+                regions += texts[index].regions()
+                decoded_wire = self.decoder.decode_text(
+                    texts[index].contents(self._words),
+                    leaf.type_info.label,
+                )
             else:
-                if root_is_leaf:
-                    storage = _provenance(list(resolved.regions))
                 try:
                     decoded = self.decoder.decode(
                         bytes.fromhex(raw_word[2:]),
@@ -570,7 +516,7 @@ class StorageQueryEngine:
                     },
                     "value_encoded": raw_word,
                     "value_decoded": decoded_wire,
-                    "storage": storage,
+                    "storage": _provenance(regions),
                 }
             )
 

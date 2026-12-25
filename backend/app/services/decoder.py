@@ -233,42 +233,15 @@ class TypeDecoder:
             raise ValueError("Invalid long dynamic bytes length")
         return length, False
 
-    def decode_dynamic_bytes_value(
-        self,
-        base_value: bytes,
-        data_values: list[bytes],
-        type_label: str = "string",
-    ) -> DecodedValue:
-        """Decode a complete Solidity string or dynamic bytes value."""
-        if len(base_value) < 32:
-            base_value = base_value.rjust(32, b"\x00")
-        length, is_inline = self.inspect_dynamic_bytes_slot(base_value)
-
-        if is_inline:
-            payload = base_value[:length]
-        else:
-            required_words = (length + 31) // 32
-            if len(data_values) != required_words:
-                raise ValueError(
-                    "Dynamic bytes data does not contain the complete payload"
-                )
-            if any(len(value) != 32 for value in data_values):
-                raise ValueError("Dynamic bytes data words must be exactly 32 bytes")
-            payload = b"".join(data_values)[:length]
-
-        raw = "0x" + payload.hex()
-        if type_label.lower() == "string":
+    @staticmethod
+    def decode_text(contents: bytes, type_label: str) -> str:
+        """Decode a complete string or byte array; text that is not UTF-8 stays hex."""
+        if type_label.lower().startswith("string"):
             try:
-                decoded: Any = payload.decode("utf-8")
+                return contents.decode("utf-8")
             except UnicodeDecodeError:
-                decoded = raw
-        else:
-            decoded = raw
-        return DecodedValue(
-            raw=raw,
-            decoded=decoded,
-            type_label=type_label,
-        )
+                pass
+        return "0x" + contents.hex()
 
     def decode_dynamic_bytes_data_slot(
         self, raw_value: bytes, type_label: str = "string", data_offset: int = 0

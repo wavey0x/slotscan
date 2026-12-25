@@ -185,6 +185,90 @@
      "0x0000000000000000000000000000000000000000000000000000000000000015"
     ]
    }
+  ],
+  "values": [
+   {
+    "name": "gauge_type_names",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0x489dd6a3e96c5b81917cb72a4a3c76dc6e25d46511fd96a9ec07f76292e11eb7": "0x3d",
+     "0x489dd6a3e96c5b81917cb72a4a3c76dc6e25d46511fd96a9ec07f76292e11eb8": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x489dd6a3e96c5b81917cb72a4a3c76dc6e25d46511fd96a9ec07f76292e11eb9": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "vote_user_slopes",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     },
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0x8c79b2b322765feaa0e00f18fa30ccc422349e7f90825344ad4525cb3c31988c": "0x1092",
+     "0x8c79b2b322765feaa0e00f18fa30ccc422349e7f90825344ad4525cb3c31988d": "0x1099",
+     "0x8c79b2b322765feaa0e00f18fa30ccc422349e7f90825344ad4525cb3c31988e": "0x10a0"
+    },
+    "value": [
+     "4242",
+     "4249",
+     "4256"
+    ]
+   },
+   {
+    "name": "points_weight",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     },
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0x861c602ca3cb3a82220e150ce4b4b222ebef18b3f029efe60ebb6fc342f0f3a4": "0x1092",
+     "0x861c602ca3cb3a82220e150ce4b4b222ebef18b3f029efe60ebb6fc342f0f3a5": "0x1099"
+    },
+    "value": [
+     "4242",
+     "4249"
+    ]
+   },
+   {
+    "name": "points_sum",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     },
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0x22530dab0acbff4779d3d83ed0f6be6e7609e78574283b2e7f53b8e029176aef": "0x1092",
+     "0x22530dab0acbff4779d3d83ed0f6be6e7609e78574283b2e7f53b8e029176af0": "0x1099"
+    },
+    "value": [
+     "4242",
+     "4249"
+    ]
+   }
   ]
  },
  {
@@ -378,6 +462,60 @@
     "slot": "0x18",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563": "0x3d",
+     "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e564": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e565": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf6": "0x1d",
+     "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf7": "0x537472696e675b33325d20776f72642030206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[32] word 0 of recorded"
+    ]
+   },
+   {
+    "name": "strategies",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0xbb67aeaf2c0cd202d814d4b3620ad8452c522931428a8c5062cfc2565acf5764": "0x1092",
+     "0xbb67aeaf2c0cd202d814d4b3620ad8452c522931428a8c5062cfc2565acf5765": "0x1099",
+     "0xbb67aeaf2c0cd202d814d4b3620ad8452c522931428a8c5062cfc2565acf5766": "0x10a0",
+     "0xbb67aeaf2c0cd202d814d4b3620ad8452c522931428a8c5062cfc2565acf5767": "0x10a7",
+     "0xbb67aeaf2c0cd202d814d4b3620ad8452c522931428a8c5062cfc2565acf5768": "0x10ae",
+     "0xbb67aeaf2c0cd202d814d4b3620ad8452c522931428a8c5062cfc2565acf5769": "0x10b5",
+     "0xbb67aeaf2c0cd202d814d4b3620ad8452c522931428a8c5062cfc2565acf576a": "0x10bc",
+     "0xbb67aeaf2c0cd202d814d4b3620ad8452c522931428a8c5062cfc2565acf576b": "0x10c3"
+    },
+    "value": [
+     "4242",
+     "4249",
+     "4256",
+     "4263",
+     "4270",
+     "4277",
+     "4284",
+     "4291"
+    ]
+   }
   ]
  },
  {
@@ -522,6 +660,62 @@
     "slot": "0x1b",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563": "0x3d",
+     "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e564": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e565": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf6": "0x1d",
+     "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf7": "0x537472696e675b33325d20776f72642030206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[32] word 0 of recorded"
+    ]
+   },
+   {
+    "name": "strategies",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0x341445f08d0b3844f54444558d65afd38a3a7150c87923640e00affb40b5d2b6": "0x1092",
+     "0x341445f08d0b3844f54444558d65afd38a3a7150c87923640e00affb40b5d2b7": "0x1099",
+     "0x341445f08d0b3844f54444558d65afd38a3a7150c87923640e00affb40b5d2b8": "0x10a0",
+     "0x341445f08d0b3844f54444558d65afd38a3a7150c87923640e00affb40b5d2b9": "0x10a7",
+     "0x341445f08d0b3844f54444558d65afd38a3a7150c87923640e00affb40b5d2ba": "0x10ae",
+     "0x341445f08d0b3844f54444558d65afd38a3a7150c87923640e00affb40b5d2bb": "0x10b5",
+     "0x341445f08d0b3844f54444558d65afd38a3a7150c87923640e00affb40b5d2bc": "0x10bc",
+     "0x341445f08d0b3844f54444558d65afd38a3a7150c87923640e00affb40b5d2bd": "0x10c3",
+     "0x341445f08d0b3844f54444558d65afd38a3a7150c87923640e00affb40b5d2be": "0x10ca"
+    },
+    "value": [
+     "4242",
+     "4249",
+     "4256",
+     "4263",
+     "4270",
+     "4277",
+     "4284",
+     "4291",
+     "4298"
+    ]
+   }
   ]
  },
  {
@@ -553,6 +747,31 @@
     "path": "minter",
     "slot": "0x5",
     "preimages": []
+   }
+  ],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563": "0x3d",
+     "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e564": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e565": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf6": "0x1d",
+     "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf7": "0x537472696e675b33325d20776f72642030206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[32] word 0 of recorded"
+    ]
    }
   ]
  },
@@ -686,6 +905,56 @@
     "slot": "0x2863c1f5cdae4200000000027",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0xb": "0x3d",
+     "0xc": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0xd": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0xf": "0x1d",
+     "0x10": "0x537472696e675b33325d20776f72642030206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[32] word 0 of recorded"
+    ]
+   },
+   {
+    "name": "reward_data",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0xeac7e302cdf80cf5295aaf70023b35a2fa9ad113241244407c91906d731aaec6": "0x1234567890",
+     "0xeac7e302cdf80cf5295aaf70023b35a2fa9ad113241244407c91906d731aaec7": "0x1234567897",
+     "0xeac7e302cdf80cf5295aaf70023b35a2fa9ad113241244407c91906d731aaec8": "0x10a0",
+     "0xeac7e302cdf80cf5295aaf70023b35a2fa9ad113241244407c91906d731aaec9": "0x10a7",
+     "0xeac7e302cdf80cf5295aaf70023b35a2fa9ad113241244407c91906d731aaeca": "0x10ae",
+     "0xeac7e302cdf80cf5295aaf70023b35a2fa9ad113241244407c91906d731aaecb": "0x10b5"
+    },
+    "value": [
+     "0x0000000000000000000000000000001234567890",
+     "0x0000000000000000000000000000001234567897",
+     "4256",
+     "4263",
+     "4270",
+     "4277"
+    ]
+   }
   ]
  },
  {
@@ -749,6 +1018,37 @@
     "path": "tail",
     "slot": "0xc",
     "preimages": []
+   }
+  ],
+  "values": [
+   {
+    "name": "points",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0x6af613ad4858c7a0a5980ebee4f57a59ab80416574bbe9e2e2a1487a82f6896": "0x1092",
+     "0x6af613ad4858c7a0a5980ebee4f57a59ab80416574bbe9e2e2a1487a82f6897": "0x1234567897"
+    },
+    "value": [
+     "4242",
+     "0x0000000000000000000000000000001234567897"
+    ]
+   },
+   {
+    "name": "label",
+    "steps": [],
+    "words": {
+     "0x8": "0x25",
+     "0x9": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0xa": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[40] word 0 of recorded teStrin"
+    ]
    }
   ]
  },
@@ -824,6 +1124,25 @@
     "slot": "0x1431e0fae6d7210000000000a",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "rewards",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0xe457e681b64b76e995a2ade0ed67ae7ffd9b6f42bf70662664a2fcfbfc05a2c2": "0x1234567890",
+     "0xe457e681b64b76e995a2ade0ed67ae7ffd9b6f42bf70662664a2fcfbfc05a2c3": "0x1099"
+    },
+    "value": [
+     "0x0000000000000000000000000000001234567890",
+     "4249"
+    ]
+   }
   ]
  },
  {
@@ -855,6 +1174,31 @@
     "path": "minter",
     "slot": "0x8",
     "preimages": []
+   }
+  ],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0x0": "0x3d",
+     "0x1": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x2": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0x3": "0x1d",
+     "0x4": "0x537472696e675b33325d20776f72642030206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[32] word 0 of recorded"
+    ]
    }
   ]
  },
@@ -977,6 +1321,57 @@
     "slot": "0x1431e0fae6d72100000000023",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0x4": "0x3d",
+     "0x5": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x6": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0x7": "0x25",
+     "0x8": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0x9": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[40] word 0 of recorded teStrin"
+    ]
+   },
+   {
+    "name": "reward_data",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0xc2df2fa2152e5e32907059de5cde051977f4d927f496c0bd7058bc7eb2ebdf1a": "0x1234567890",
+     "0xc2df2fa2152e5e32907059de5cde051977f4d927f496c0bd7058bc7eb2ebdf1b": "0x1234567897",
+     "0xc2df2fa2152e5e32907059de5cde051977f4d927f496c0bd7058bc7eb2ebdf1c": "0x10a0",
+     "0xc2df2fa2152e5e32907059de5cde051977f4d927f496c0bd7058bc7eb2ebdf1d": "0x10a7",
+     "0xc2df2fa2152e5e32907059de5cde051977f4d927f496c0bd7058bc7eb2ebdf1e": "0x10ae",
+     "0xc2df2fa2152e5e32907059de5cde051977f4d927f496c0bd7058bc7eb2ebdf1f": "0x10b5"
+    },
+    "value": [
+     "0x0000000000000000000000000000001234567890",
+     "0x0000000000000000000000000000001234567897",
+     "4256",
+     "4263",
+     "4270",
+     "4277"
+    ]
+   }
   ]
  },
  {
@@ -1085,6 +1480,37 @@
     "slot": "0x11",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "points",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c180": "0x1092",
+     "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c181": "0x1234567897"
+    },
+    "value": [
+     "4242",
+     "0x0000000000000000000000000000001234567897"
+    ]
+   },
+   {
+    "name": "label",
+    "steps": [],
+    "words": {
+     "0xd": "0x25",
+     "0xe": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0xf": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[40] word 0 of recorded teStrin"
+    ]
+   }
   ]
  },
  {
@@ -1165,6 +1591,25 @@
     "path": "count",
     "slot": "0x1431e0fae6d72100000000009",
     "preimages": []
+   }
+  ],
+  "values": [
+   {
+    "name": "rewards",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0x8edc104774c174c055a05ef269921a28d205a418add2304f69175db314c2f571": "0x1234567890",
+     "0x8edc104774c174c055a05ef269921a28d205a418add2304f69175db314c2f572": "0x1099"
+    },
+    "value": [
+     "0x0000000000000000000000000000001234567890",
+     "4249"
+    ]
    }
   ]
  },
@@ -1297,6 +1742,62 @@
      "0x00000000000000000000000000000000000000000000000000000000000000300000000000000000000000002222222222222222222222222222222222222222"
     ]
    }
+  ],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0x1": "0x3d",
+     "0x2": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x3": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0x4": "0x1d",
+     "0x5": "0x537472696e675b33325d20776f72642030206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[32] word 0 of recorded"
+    ]
+   },
+   {
+    "name": "strategies",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0x2409368a806a531cc9d6dae9084875856ea75f609d75942edb2f614b8bf5acf1": "0x1092",
+     "0x2409368a806a531cc9d6dae9084875856ea75f609d75942edb2f614b8bf5acf2": "0x1099",
+     "0x2409368a806a531cc9d6dae9084875856ea75f609d75942edb2f614b8bf5acf3": "0x10a0",
+     "0x2409368a806a531cc9d6dae9084875856ea75f609d75942edb2f614b8bf5acf4": "0x10a7",
+     "0x2409368a806a531cc9d6dae9084875856ea75f609d75942edb2f614b8bf5acf5": "0x10ae",
+     "0x2409368a806a531cc9d6dae9084875856ea75f609d75942edb2f614b8bf5acf6": "0x10b5",
+     "0x2409368a806a531cc9d6dae9084875856ea75f609d75942edb2f614b8bf5acf7": "0x10bc",
+     "0x2409368a806a531cc9d6dae9084875856ea75f609d75942edb2f614b8bf5acf8": "0x10c3",
+     "0x2409368a806a531cc9d6dae9084875856ea75f609d75942edb2f614b8bf5acf9": "0x10ca"
+    },
+    "value": [
+     "4242",
+     "4249",
+     "4256",
+     "4263",
+     "4270",
+     "4277",
+     "4284",
+     "4291",
+     "4298"
+    ]
+   }
   ]
  },
  {
@@ -1395,6 +1896,37 @@
     "slot": "0x12",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "points",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0xbf2a0d4a57e6b3eba408c818c4debc0a1198f68c48477d5a45abc440f6d05b5d": "0x1092",
+     "0xbf2a0d4a57e6b3eba408c818c4debc0a1198f68c48477d5a45abc440f6d05b5e": "0x1234567897"
+    },
+    "value": [
+     "4242",
+     "0x0000000000000000000000000000001234567897"
+    ]
+   },
+   {
+    "name": "label",
+    "steps": [],
+    "words": {
+     "0xe": "0x25",
+     "0xf": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0x10": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[40] word 0 of recorded teStrin"
+    ]
+   }
   ]
  },
  {
@@ -1467,6 +1999,25 @@
     "path": "count",
     "slot": "0x1431e0fae6d72100000000009",
     "preimages": []
+   }
+  ],
+  "values": [
+   {
+    "name": "rewards",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0x8edc104774c174c055a05ef269921a28d205a418add2304f69175db314c2f571": "0x1234567890",
+     "0x8edc104774c174c055a05ef269921a28d205a418add2304f69175db314c2f572": "0x1099"
+    },
+    "value": [
+     "0x0000000000000000000000000000001234567890",
+     "4249"
+    ]
    }
   ]
  },
@@ -1566,6 +2117,37 @@
     "slot": "0x12",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "points",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0xbf2a0d4a57e6b3eba408c818c4debc0a1198f68c48477d5a45abc440f6d05b5d": "0x1092",
+     "0xbf2a0d4a57e6b3eba408c818c4debc0a1198f68c48477d5a45abc440f6d05b5e": "0x1234567897"
+    },
+    "value": [
+     "4242",
+     "0x0000000000000000000000000000001234567897"
+    ]
+   },
+   {
+    "name": "label",
+    "steps": [],
+    "words": {
+     "0xe": "0x25",
+     "0xf": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0x10": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[40] word 0 of recorded teStrin"
+    ]
+   }
   ]
  },
  {
@@ -1638,6 +2220,25 @@
     "path": "count",
     "slot": "0x1431e0fae6d72100000000009",
     "preimages": []
+   }
+  ],
+  "values": [
+   {
+    "name": "rewards",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0x8edc104774c174c055a05ef269921a28d205a418add2304f69175db314c2f571": "0x1234567890",
+     "0x8edc104774c174c055a05ef269921a28d205a418add2304f69175db314c2f572": "0x1099"
+    },
+    "value": [
+     "0x0000000000000000000000000000001234567890",
+     "4249"
+    ]
    }
   ]
  },
@@ -1738,6 +2339,31 @@
     "slot": "0x1b",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0xf": "0x3d",
+     "0x10": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x11": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0x12": "0x1d",
+     "0x13": "0x537472696e675b33325d20776f72642030206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[32] word 0 of recorded"
+    ]
+   }
   ]
  },
  {
@@ -1829,6 +2455,37 @@
     "slot": "0x12",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "points",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0xbf2a0d4a57e6b3eba408c818c4debc0a1198f68c48477d5a45abc440f6d05b5d": "0x1092",
+     "0xbf2a0d4a57e6b3eba408c818c4debc0a1198f68c48477d5a45abc440f6d05b5e": "0x1234567897"
+    },
+    "value": [
+     "4242",
+     "0x0000000000000000000000000000001234567897"
+    ]
+   },
+   {
+    "name": "label",
+    "steps": [],
+    "words": {
+     "0xe": "0x25",
+     "0xf": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0x10": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[40] word 0 of recorded teStrin"
+    ]
+   }
   ]
  },
  {
@@ -1894,6 +2551,25 @@
     "path": "count",
     "slot": "0x1431e0fae6d7217caa0000009",
     "preimages": []
+   }
+  ],
+  "values": [
+   {
+    "name": "rewards",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0xfd0dc0cdfd7e3859f32ea7a24d272a7f05363ca1336f6f6c56151e2ce48968a8": "0x1234567890",
+     "0xfd0dc0cdfd7e3859f32ea7a24d272a7f05363ca1336f6f6c56151e2ce48968a9": "0x1099"
+    },
+    "value": [
+     "0x0000000000000000000000000000001234567890",
+     "4249"
+    ]
    }
   ]
  },
@@ -2043,6 +2719,37 @@
     "slot": "0x12",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "points",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0xbf2a0d4a57e6b3eba408c818c4debc0a1198f68c48477d5a45abc440f6d05b5d": "0x1092",
+     "0xbf2a0d4a57e6b3eba408c818c4debc0a1198f68c48477d5a45abc440f6d05b5e": "0x1234567897"
+    },
+    "value": [
+     "4242",
+     "0x0000000000000000000000000000001234567897"
+    ]
+   },
+   {
+    "name": "label",
+    "steps": [],
+    "words": {
+     "0xe": "0x25",
+     "0xf": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0x10": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[40] word 0 of recorded teStrin"
+    ]
+   }
   ]
  },
  {
@@ -2086,6 +2793,37 @@
     "path": "tail",
     "slot": "0x11",
     "preimages": []
+   }
+  ],
+  "values": [
+   {
+    "name": "points",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c180": "0x1092",
+     "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c181": "0x1234567897"
+    },
+    "value": [
+     "4242",
+     "0x0000000000000000000000000000001234567897"
+    ]
+   },
+   {
+    "name": "label",
+    "steps": [],
+    "words": {
+     "0xd": "0x25",
+     "0xe": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0xf": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[40] word 0 of recorded teStrin"
+    ]
    }
   ]
  },
@@ -2131,6 +2869,37 @@
     "slot": "0x11",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "points",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c180": "0x1092",
+     "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c181": "0x1234567897"
+    },
+    "value": [
+     "4242",
+     "0x0000000000000000000000000000001234567897"
+    ]
+   },
+   {
+    "name": "label",
+    "steps": [],
+    "words": {
+     "0xd": "0x25",
+     "0xe": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0xf": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[40] word 0 of recorded teStrin"
+    ]
+   }
   ]
  },
  {
@@ -2175,6 +2944,37 @@
     "slot": "0x11",
     "preimages": []
    }
+  ],
+  "values": [
+   {
+    "name": "points",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c180": "0x1092",
+     "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c181": "0x1234567897"
+    },
+    "value": [
+     "4242",
+     "0x0000000000000000000000000000001234567897"
+    ]
+   },
+   {
+    "name": "label",
+    "steps": [],
+    "words": {
+     "0xd": "0x25",
+     "0xe": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0xf": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[40] word 0 of recorded teStrin"
+    ]
+   }
   ]
  },
  {
@@ -2218,6 +3018,626 @@
     "path": "tail",
     "slot": "0x11",
     "preimages": []
+   }
+  ],
+  "values": [
+   {
+    "name": "points",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "0x2222222222222222222222222222222222222222"
+     }
+    ],
+    "words": {
+     "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c180": "0x1092",
+     "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c181": "0x1234567897"
+    },
+    "value": [
+     "4242",
+     "0x0000000000000000000000000000001234567897"
+    ]
+   },
+   {
+    "name": "label",
+    "steps": [],
+    "words": {
+     "0xd": "0x25",
+     "0xe": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0xf": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[40] word 0 of recorded teStrin"
+    ]
+   }
+  ]
+ },
+ {
+  "version": "0.2.16",
+  "address": null,
+  "source": "# @version 0.2.16\nstruct Named:\n    id: uint256\n    title: String[40]\n    owner: address\nname: public(String[64])\nsymbol: public(String[5])\nblob: public(Bytes[40])\nlabels: public(HashMap[uint256, String[33]])\nrecords: public(HashMap[uint256, Named])\ngrid: public(uint256[3][2])\ntail: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef poke():\n    self.tail = 1\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "location": "storage",
+    "slot": 0
+   },
+   "name": {
+    "type": "String[64]",
+    "location": "storage",
+    "slot": 1
+   },
+   "symbol": {
+    "type": "String[5]",
+    "location": "storage",
+    "slot": 5
+   },
+   "blob": {
+    "type": "Bytes[40]",
+    "location": "storage",
+    "slot": 8
+   },
+   "labels": {
+    "type": "HashMap[uint256, String[33]][uint256, String[33]]",
+    "location": "storage",
+    "slot": 12
+   },
+   "records": {
+    "type": "HashMap[uint256, Named][uint256, Named]",
+    "location": "storage",
+    "slot": 13
+   },
+   "grid": {
+    "type": "uint256[3][2]",
+    "location": "storage",
+    "slot": 14
+   },
+   "tail": {
+    "type": "uint256",
+    "location": "storage",
+    "slot": 20
+   }
+  },
+  "reads": [],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0x1": "0x3d",
+     "0x2": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x3": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0x5": "0x2",
+     "0x6": "0x537472696e675b355d20776f72642030206f66207265636f7264656420746578"
+    },
+    "value": [
+     "St"
+    ]
+   },
+   {
+    "name": "blob",
+    "steps": [],
+    "words": {
+     "0x8": "0x25",
+     "0x9": "0x42797465735b34305d20776f72642030206f66207265636f7264656420746578",
+     "0xa": "0x42797465735b34305d20776f72642031206f66207265636f7264656420746578"
+    },
+    "value": [
+     "0x42797465735b34305d20776f72642030206f66207265636f72646564207465784279746573"
+    ]
+   },
+   {
+    "name": "labels",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0xd56a60595ebefebed7f22dcee6c2acc61b06cf8c68e84c88677840365d1ff92b": "0x1e",
+     "0xd56a60595ebefebed7f22dcee6c2acc61b06cf8c68e84c88677840365d1ff92c": "0x537472696e675b33335d20776f72642030206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[33] word 0 of recorded "
+    ]
+   },
+   {
+    "name": "records",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0xa8f2d96126c6d0ad63adabaef7bf5cf47f163fb0c218a473d28f62312d197bcf": "0x1092",
+     "0xa8f2d96126c6d0ad63adabaef7bf5cf47f163fb0c218a473d28f62312d197bd0": "0x25",
+     "0xa8f2d96126c6d0ad63adabaef7bf5cf47f163fb0c218a473d28f62312d197bd1": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0xa8f2d96126c6d0ad63adabaef7bf5cf47f163fb0c218a473d28f62312d197bd2": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465",
+     "0xa8f2d96126c6d0ad63adabaef7bf5cf47f163fb0c218a473d28f62312d197bd4": "0x123456789e"
+    },
+    "value": [
+     "4242",
+     "String[40] word 0 of recorded teStrin",
+     "0x000000000000000000000000000000123456789e"
+    ]
+   }
+  ]
+ },
+ {
+  "version": "0.3.0",
+  "address": null,
+  "source": "# @version 0.3.0\nstruct Named:\n    id: uint256\n    title: String[40]\n    owner: address\nname: public(String[64])\nsymbol: public(String[5])\nblob: public(Bytes[40])\nlabels: public(HashMap[uint256, String[33]])\nrecords: public(HashMap[uint256, Named])\ngrid: public(uint256[3][2])\ntail: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef poke():\n    self.tail = 1\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "location": "storage",
+    "slot": 0
+   },
+   "name": {
+    "type": "String[64]",
+    "location": "storage",
+    "slot": 1
+   },
+   "symbol": {
+    "type": "String[5]",
+    "location": "storage",
+    "slot": 4
+   },
+   "blob": {
+    "type": "Bytes[40]",
+    "location": "storage",
+    "slot": 6
+   },
+   "labels": {
+    "type": "HashMap[uint256, String[33]][uint256, String[33]]",
+    "location": "storage",
+    "slot": 9
+   },
+   "records": {
+    "type": "HashMap[uint256, Named][uint256, Named]",
+    "location": "storage",
+    "slot": 10
+   },
+   "grid": {
+    "type": "uint256[3][2]",
+    "location": "storage",
+    "slot": 11
+   },
+   "tail": {
+    "type": "uint256",
+    "location": "storage",
+    "slot": 17
+   }
+  },
+  "reads": [],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0x1": "0x3d",
+     "0x2": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x3": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0x4": "0x2",
+     "0x5": "0x537472696e675b355d20776f72642030206f66207265636f7264656420746578"
+    },
+    "value": [
+     "St"
+    ]
+   },
+   {
+    "name": "blob",
+    "steps": [],
+    "words": {
+     "0x6": "0x25",
+     "0x7": "0x42797465735b34305d20776f72642030206f66207265636f7264656420746578",
+     "0x8": "0x42797465735b34305d20776f72642031206f66207265636f7264656420746578"
+    },
+    "value": [
+     "0x42797465735b34305d20776f72642030206f66207265636f72646564207465784279746573"
+    ]
+   },
+   {
+    "name": "labels",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0x8a8dc4e5242ea8b1ab1d60606dae757e6c2cca9f92a2cced9f72c19960bcb458": "0x1e",
+     "0x8a8dc4e5242ea8b1ab1d60606dae757e6c2cca9f92a2cced9f72c19960bcb459": "0x537472696e675b33335d20776f72642030206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[33] word 0 of recorded "
+    ]
+   },
+   {
+    "name": "records",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d53": "0x1092",
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d54": "0x25",
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d55": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d56": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465",
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d57": "0x123456789e"
+    },
+    "value": [
+     "4242",
+     "String[40] word 0 of recorded teStrin",
+     "0x000000000000000000000000000000123456789e"
+    ]
+   }
+  ]
+ },
+ {
+  "version": "0.3.9",
+  "address": null,
+  "source": "# @version 0.3.9\nstruct Named:\n    id: uint256\n    title: String[40]\n    owner: address\nname: public(String[64])\nsymbol: public(String[5])\nblob: public(Bytes[40])\nlabels: public(HashMap[uint256, String[33]])\nrecords: public(HashMap[uint256, Named])\ngrid: public(uint256[3][2])\ntail: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef poke():\n    self.tail = 1\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "slot": 0
+   },
+   "name": {
+    "type": "String[64]",
+    "slot": 1
+   },
+   "symbol": {
+    "type": "String[5]",
+    "slot": 4
+   },
+   "blob": {
+    "type": "Bytes[40]",
+    "slot": 6
+   },
+   "labels": {
+    "type": "HashMap[uint256, String[33]]",
+    "slot": 9
+   },
+   "records": {
+    "type": "HashMap[uint256, Named declaration object]",
+    "slot": 10
+   },
+   "grid": {
+    "type": "uint256[3][2]",
+    "slot": 11
+   },
+   "tail": {
+    "type": "uint256",
+    "slot": 17
+   }
+  },
+  "reads": [],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0x1": "0x3d",
+     "0x2": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x3": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0x4": "0x2",
+     "0x5": "0x537472696e675b355d20776f72642030206f66207265636f7264656420746578"
+    },
+    "value": [
+     "St"
+    ]
+   },
+   {
+    "name": "blob",
+    "steps": [],
+    "words": {
+     "0x6": "0x25",
+     "0x7": "0x42797465735b34305d20776f72642030206f66207265636f7264656420746578",
+     "0x8": "0x42797465735b34305d20776f72642031206f66207265636f7264656420746578"
+    },
+    "value": [
+     "0x42797465735b34305d20776f72642030206f66207265636f72646564207465784279746573"
+    ]
+   },
+   {
+    "name": "labels",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0x8a8dc4e5242ea8b1ab1d60606dae757e6c2cca9f92a2cced9f72c19960bcb458": "0x1e",
+     "0x8a8dc4e5242ea8b1ab1d60606dae757e6c2cca9f92a2cced9f72c19960bcb459": "0x537472696e675b33335d20776f72642030206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[33] word 0 of recorded "
+    ]
+   },
+   {
+    "name": "records",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d53": "0x1092",
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d54": "0x25",
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d55": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d56": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465",
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d57": "0x123456789e"
+    },
+    "value": [
+     "4242",
+     "String[40] word 0 of recorded teStrin",
+     "0x000000000000000000000000000000123456789e"
+    ]
+   }
+  ]
+ },
+ {
+  "version": "0.3.10",
+  "address": null,
+  "source": "# @version 0.3.10\nstruct Named:\n    id: uint256\n    title: String[40]\n    owner: address\nname: public(String[64])\nsymbol: public(String[5])\nblob: public(Bytes[40])\nlabels: public(HashMap[uint256, String[33]])\nrecords: public(HashMap[uint256, Named])\ngrid: public(uint256[3][2])\ntail: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef poke():\n    self.tail = 1\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "slot": 0
+   },
+   "name": {
+    "type": "String[64]",
+    "slot": 1
+   },
+   "symbol": {
+    "type": "String[5]",
+    "slot": 4
+   },
+   "blob": {
+    "type": "Bytes[40]",
+    "slot": 6
+   },
+   "labels": {
+    "type": "HashMap[uint256, String[33]]",
+    "slot": 9
+   },
+   "records": {
+    "type": "HashMap[uint256, Named declaration object]",
+    "slot": 10
+   },
+   "grid": {
+    "type": "uint256[3][2]",
+    "slot": 11
+   },
+   "tail": {
+    "type": "uint256",
+    "slot": 17
+   }
+  },
+  "reads": [],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0x1": "0x3d",
+     "0x2": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x3": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0x4": "0x2",
+     "0x5": "0x537472696e675b355d20776f72642030206f66207265636f7264656420746578"
+    },
+    "value": [
+     "St"
+    ]
+   },
+   {
+    "name": "blob",
+    "steps": [],
+    "words": {
+     "0x6": "0x25",
+     "0x7": "0x42797465735b34305d20776f72642030206f66207265636f7264656420746578",
+     "0x8": "0x42797465735b34305d20776f72642031206f66207265636f7264656420746578"
+    },
+    "value": [
+     "0x42797465735b34305d20776f72642030206f66207265636f72646564207465784279746573"
+    ]
+   },
+   {
+    "name": "labels",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0x8a8dc4e5242ea8b1ab1d60606dae757e6c2cca9f92a2cced9f72c19960bcb458": "0x1e",
+     "0x8a8dc4e5242ea8b1ab1d60606dae757e6c2cca9f92a2cced9f72c19960bcb459": "0x537472696e675b33335d20776f72642030206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[33] word 0 of recorded "
+    ]
+   },
+   {
+    "name": "records",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d53": "0x1092",
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d54": "0x25",
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d55": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d56": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465",
+     "0x9dcb9783ba5cd0b54745f65f4f918525e461e91888c334e5342cb380ac558d57": "0x123456789e"
+    },
+    "value": [
+     "4242",
+     "String[40] word 0 of recorded teStrin",
+     "0x000000000000000000000000000000123456789e"
+    ]
+   }
+  ]
+ },
+ {
+  "version": "0.4.3",
+  "address": null,
+  "source": "# pragma version 0.4.3\nstruct Named:\n    id: uint256\n    title: String[40]\n    owner: address\nname: public(String[64])\nsymbol: public(String[5])\nblob: public(Bytes[40])\nlabels: public(HashMap[uint256, String[33]])\nrecords: public(HashMap[uint256, Named])\ngrid: public(uint256[3][2])\ntail: public(uint256)\n\n@external\n@nonreentrant\ndef poke():\n    self.tail = 1\n",
+  "layout": {
+   "name": {
+    "type": "String[64]",
+    "n_slots": 3,
+    "slot": 0
+   },
+   "symbol": {
+    "type": "String[5]",
+    "n_slots": 2,
+    "slot": 3
+   },
+   "blob": {
+    "type": "Bytes[40]",
+    "n_slots": 3,
+    "slot": 5
+   },
+   "labels": {
+    "type": "HashMap[uint256, String[33]]",
+    "n_slots": 1,
+    "slot": 8
+   },
+   "records": {
+    "type": "HashMap[uint256, Named]",
+    "n_slots": 1,
+    "slot": 9
+   },
+   "grid": {
+    "type": "uint256[3][2]",
+    "n_slots": 6,
+    "slot": 10
+   },
+   "tail": {
+    "type": "uint256",
+    "n_slots": 1,
+    "slot": 16
+   }
+  },
+  "reads": [],
+  "values": [
+   {
+    "name": "name",
+    "steps": [],
+    "words": {
+     "0x0": "0x3d",
+     "0x1": "0x537472696e675b36345d20776f72642030206f66207265636f72646564207465",
+     "0x2": "0x537472696e675b36345d20776f72642031206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[64] word 0 of recorded teString[64] word 1 of recorded"
+    ]
+   },
+   {
+    "name": "symbol",
+    "steps": [],
+    "words": {
+     "0x3": "0x2",
+     "0x4": "0x537472696e675b355d20776f72642030206f66207265636f7264656420746578"
+    },
+    "value": [
+     "St"
+    ]
+   },
+   {
+    "name": "blob",
+    "steps": [],
+    "words": {
+     "0x5": "0x25",
+     "0x6": "0x42797465735b34305d20776f72642030206f66207265636f7264656420746578",
+     "0x7": "0x42797465735b34305d20776f72642031206f66207265636f7264656420746578"
+    },
+    "value": [
+     "0x42797465735b34305d20776f72642030206f66207265636f72646564207465784279746573"
+    ]
+   },
+   {
+    "name": "labels",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0x85aaa47b6dc46495bb8824fad4583769726fea36efd831a35556690b830a8fbe": "0x1e",
+     "0x85aaa47b6dc46495bb8824fad4583769726fea36efd831a35556690b830a8fbf": "0x537472696e675b33335d20776f72642030206f66207265636f72646564207465"
+    },
+    "value": [
+     "String[33] word 0 of recorded "
+    ]
+   },
+   {
+    "name": "records",
+    "steps": [
+     {
+      "kind": "mapping_key",
+      "value": "3"
+     }
+    ],
+    "words": {
+     "0x8a8dc4e5242ea8b1ab1d60606dae757e6c2cca9f92a2cced9f72c19960bcb458": "0x1092",
+     "0x8a8dc4e5242ea8b1ab1d60606dae757e6c2cca9f92a2cced9f72c19960bcb459": "0x25",
+     "0x8a8dc4e5242ea8b1ab1d60606dae757e6c2cca9f92a2cced9f72c19960bcb45a": "0x537472696e675b34305d20776f72642030206f66207265636f72646564207465",
+     "0x8a8dc4e5242ea8b1ab1d60606dae757e6c2cca9f92a2cced9f72c19960bcb45b": "0x537472696e675b34305d20776f72642031206f66207265636f72646564207465",
+     "0x8a8dc4e5242ea8b1ab1d60606dae757e6c2cca9f92a2cced9f72c19960bcb45c": "0x123456789e"
+    },
+    "value": [
+     "4242",
+     "String[40] word 0 of recorded teStrin",
+     "0x000000000000000000000000000000123456789e"
+    ]
    }
   ]
  }

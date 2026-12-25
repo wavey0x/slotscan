@@ -21,9 +21,14 @@ from app.services.compiled_layout import (
 from app.services.decoder import TypeDecoder
 from app.services.resolver import ContractResolver
 from app.services.storage import (
+    DynamicBytes,
     StorageReader,
-    is_solidity_dynamic_bytes,
+    content_slot,
+    hashed_slot,
+    is_dynamic_bytes,
+    locate_dynamic_bytes,
     plan_compiled_scalar_reads,
+    storage_region,
 )
 from app.services.storage_query import (
     StorageQueryEngine,
@@ -88,63 +93,27 @@ class RecentLayouts:
         self._entries.pop(self._key(chain_id, address, block_hash), None)
 
 
-def _hashed_array_root(slot: int) -> int:
-    return int.from_bytes(Web3.keccak(slot.to_bytes(32, "big")), "big")
-
-
 def _base_storage_provenance(
     layout: CompiledLayout,
     type_info: CompiledType,
     slot: int,
 ) -> dict[str, list[dict[str, str | None]]] | None:
     if type_info.encoding == "mapping":
-        return {
-            "regions": [
-                {
-                    "role": "anchor",
-                    "slot": hex(slot),
-                    "slot_count": "1",
-                }
-            ]
-        }
+        return {"regions": [storage_region("anchor", slot)]}
     if type_info.encoding == "dynamic_array":
         scheme = layout.storage_rules.array_storage_scheme
         if scheme == "solidity":
-            data_start = _hashed_array_root(slot)
+            data_start = hashed_slot(slot)
         elif scheme == "vyper_sequential":
             data_start = (slot + 1) % (2**256)
         else:
             data_start = None
-        return {
-            "regions": [
-                {
-                    "role": "length",
-                    "slot": hex(slot),
-                    "slot_count": "1",
-                },
-                *(
-                    [
-                        {
-                            "role": "data",
-                            "slot": hex(data_start),
-                            "slot_count": None,
-                        }
-                    ]
-                    if data_start is not None
-                    else []
-                ),
-            ]
-        }
-    if is_solidity_dynamic_bytes(layout, type_info):
-        return {
-            "regions": [
-                {
-                    "role": "header",
-                    "slot": hex(slot),
-                    "slot_count": "1",
-                }
-            ]
-        }
+        regions = [storage_region("length", slot)]
+        if data_start is not None:
+            regions.append(storage_region("data", data_start, None))
+        return {"regions": regions}
+    if is_dynamic_bytes(layout, type_info):
+        return {"regions": [storage_region("header", content_slot(layout, slot))]}
     return None
 
 
@@ -322,74 +291,36 @@ class StorageViewService:
                 attempt.block_ref.number,
             )
 
-            dynamic_data_slots: dict[int, tuple[int, ...]] = {}
+            texts: dict[int, DynamicBytes] = {}
             deferred_dynamic: set[int] = set()
             admitted_words = set(plan.words)
-            remaining_words = max_words - len(admitted_words)
             pending_data_words: list[int] = []
 
             for index, projection in enumerate(plan.projections):
                 if projection.status != "pending_dynamic":
                     continue
-
-                raw_word = bytes.fromhex(word_values[projection.slot][2:])
                 try:
-                    length, is_inline = self.decoder.inspect_dynamic_bytes_slot(
-                        raw_word
+                    text = locate_dynamic_bytes(
+                        layout,
+                        projection.type_info,
+                        projection.word_slot,
+                        word_values[projection.word_slot],
                     )
                 except ValueError:
-                    dynamic_data_slots[index] = ()
-                    continue
-                if is_inline:
-                    storage_provenance[index] = {
-                        "regions": [
-                            {
-                                "role": "inline",
-                                "slot": hex(projection.slot),
-                                "slot_count": "1",
-                            }
-                        ]
-                    }
-                    dynamic_data_slots[index] = ()
-                    continue
-
-                required_words = (length + 31) // 32
-                data_start = _hashed_array_root(projection.slot)
-                storage_provenance[index] = {
-                    "regions": [
-                        {
-                            "role": "length",
-                            "slot": hex(projection.slot),
-                            "slot_count": "1",
-                        },
-                        {
-                            "role": "data",
-                            "slot": hex(data_start),
-                            "slot_count": str(required_words),
-                        },
-                    ]
-                }
-                if required_words > max_words:
+                    continue  # The raw word still shows, without a decoded value.
+                storage_provenance[index] = {"regions": text.regions()}
+                if text.data_words > max_words:
                     deferred_dynamic.add(index)
                     continue
-
-                slots = tuple(
-                    (data_start + offset) % (2**256)
-                    for offset in range(required_words)
-                )
                 new_slots = [
-                    slot
-                    for slot in slots
-                    if slot not in admitted_words
+                    slot for slot in text.data_slots() if slot not in admitted_words
                 ]
-                if len(new_slots) > remaining_words:
+                if len(admitted_words) + len(new_slots) > max_words:
                     deferred_dynamic.add(index)
                     continue
-
-                dynamic_data_slots[index] = slots
+                texts[index] = text
                 admitted_words.update(new_slots)
                 pending_data_words.extend(new_slots)
-                remaining_words -= len(new_slots)
 
             if pending_data_words:
                 word_values.update(
@@ -428,35 +359,25 @@ class StorageViewService:
                     "value_decoded": None,
                     "storage": storage_provenance[index],
                 }
-                if projection_status == "pending":
-                    raw_word = word_values[projection.slot]
+                if projection_status in {"pending", "pending_dynamic"}:
+                    raw_word = word_values[projection.word_slot]
                     base["value_encoded"] = raw_word
-                    try:
-                        decoded = self.decoder.decode(
-                            bytes.fromhex(raw_word[2:]),
-                            projection.type_info,
-                            projection.byte_offset,
-                        )
-                    except Exception:
-                        pass
-                    else:
-                        base["value_decoded"] = wire_decoded(decoded.decoded)
-                elif projection_status == "pending_dynamic":
-                    raw_word = word_values[projection.slot]
-                    base["value_encoded"] = raw_word
-                    try:
-                        decoded = self.decoder.decode_dynamic_bytes_value(
-                            bytes.fromhex(raw_word[2:]),
-                            [
-                                bytes.fromhex(word_values[slot][2:])
-                                for slot in dynamic_data_slots.get(index, ())
-                            ],
+                    if index in texts:
+                        base["value_decoded"] = self.decoder.decode_text(
+                            texts[index].contents(word_values),
                             projection.type_info.label,
                         )
-                    except Exception:
-                        pass
-                    else:
-                        base["value_decoded"] = wire_decoded(decoded.decoded)
+                    elif projection_status == "pending":
+                        try:
+                            decoded = self.decoder.decode(
+                                bytes.fromhex(raw_word[2:]),
+                                projection.type_info,
+                                projection.byte_offset,
+                            )
+                        except Exception:
+                            pass
+                        else:
+                            base["value_decoded"] = wire_decoded(decoded.decoded)
                 items.append(base)
             values_wire = {
                 "status": "ok",

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import re
+
+from web3 import Web3
 
 from app.models.errors import RPCError
 from app.services.compiled_layout import (
@@ -10,7 +13,11 @@ from app.services.compiled_layout import (
     CompiledLayout,
     CompiledType,
 )
+from app.services.decoder import TypeDecoder
 from app.services.web3_provider import Web3Provider
+
+_SLOT_COUNT = 2**256
+_VYPER_TEXT = re.compile(r"(?:String|Bytes)\[(\d+)\]")
 
 
 @dataclass(frozen=True)
@@ -20,6 +27,8 @@ class CompiledScalarProjection:
     declaration: CompiledDeclaration
     path: str
     slot: int
+    # The word that holds the value, or a text value's header.
+    word_slot: int
     byte_offset: int
     byte_size: int
     type_info: CompiledType
@@ -47,20 +56,103 @@ def is_one_word_scalar(type_info: CompiledType | None) -> bool:
     )
 
 
-def is_solidity_dynamic_bytes(
+def hashed_slot(slot: int) -> int:
+    return int.from_bytes(Web3.keccak(slot.to_bytes(32, "big")), "big")
+
+
+def content_slot(layout: CompiledLayout, slot: int) -> int:
+    """Return where a struct, fixed array, or Vyper text value keeps its contents.
+
+    Vyper before 0.2.13 gives each of them a single slot, which stays empty, and
+    keeps the contents at the hash of that slot. Nested values hash again.
+    """
+    if layout.storage_rules.array_storage_scheme == "vyper_legacy_hashed":
+        return hashed_slot(slot)
+    return slot
+
+
+def is_dynamic_bytes(
     layout: CompiledLayout,
     type_info: CompiledType | None,
 ) -> bool:
-    """Return whether a type uses Solidity's short/long bytes encoding."""
-    return (
-        type_info is not None
-        and layout.storage_rules.array_storage_scheme == "solidity"
-        and type_info.encoding == "bytes"
-        and type_info.kind == "value"
-        and type_info.num_bytes == 32
-        and not type_info.members
-        and type_info.label.lower() in {"bytes", "string"}
-    )
+    """Return whether a type is a string or byte array of varying length."""
+    if (
+        type_info is None
+        or type_info.encoding != "bytes"
+        or type_info.kind != "value"
+        or type_info.members
+    ):
+        return False
+    if layout.storage_rules.array_storage_scheme == "solidity":
+        return type_info.num_bytes == 32 and type_info.label.lower() in {
+            "bytes",
+            "string",
+        }
+    return _VYPER_TEXT.fullmatch(type_info.label) is not None
+
+
+@dataclass(frozen=True)
+class DynamicBytes:
+    """Where a string or byte array is stored, as its header word describes it."""
+
+    header_slot: int
+    length: int
+    data_slot: int | None  # None when the header word also holds the contents.
+
+    @property
+    def data_words(self) -> int:
+        return 0 if self.data_slot is None else (self.length + 31) // 32
+
+    def data_slots(self) -> tuple[int, ...]:
+        """List the data slots. Bound ``data_words`` first: Solidity's can be huge."""
+        return tuple(
+            ((self.data_slot or 0) + offset) % _SLOT_COUNT
+            for offset in range(self.data_words)
+        )
+
+    def regions(self) -> list[dict[str, str | None]]:
+        if self.data_slot is None:
+            return [storage_region("inline", self.header_slot)]
+        regions = [storage_region("length", self.header_slot)]
+        if self.data_words:
+            regions.append(storage_region("data", self.data_slot, self.data_words))
+        return regions
+
+    def contents(self, words: dict[int, str]) -> bytes:
+        slots = (self.header_slot,) if self.data_slot is None else self.data_slots()
+        return b"".join(bytes.fromhex(words[slot][2:]) for slot in slots)[: self.length]
+
+
+def locate_dynamic_bytes(
+    layout: CompiledLayout,
+    type_info: CompiledType,
+    header_slot: int,
+    header_word: str,
+) -> DynamicBytes:
+    """Read a text header. Raises ValueError for one no compiler could have written."""
+    header = bytes.fromhex(header_word[2:])
+    if layout.storage_rules.array_storage_scheme == "solidity":
+        length, is_inline = TypeDecoder.inspect_dynamic_bytes_slot(header)
+        data_slot = None if is_inline else hashed_slot(header_slot)
+        return DynamicBytes(header_slot, length, data_slot)
+
+    declared = _VYPER_TEXT.fullmatch(type_info.label)
+    length = int.from_bytes(header, "big")
+    if declared is None or length > int(declared[1]):
+        raise ValueError(f"Invalid length for {type_info.label}")
+    return DynamicBytes(header_slot, length, (header_slot + 1) % _SLOT_COUNT)
+
+
+def storage_region(
+    role: str,
+    slot: int,
+    slot_count: int | None = 1,
+) -> dict[str, str | None]:
+    return {
+        "role": role,
+        "slot": hex(slot % _SLOT_COUNT),
+        "slot_count": str(slot_count) if slot_count is not None else None,
+    }
 
 
 def is_materializable_storage_type(
@@ -70,7 +162,7 @@ def is_materializable_storage_type(
     stack: tuple[str, ...] = (),
 ) -> bool:
     """Return whether a bounded query can fully materialize a terminal type."""
-    if is_one_word_scalar(type_info) or is_solidity_dynamic_bytes(layout, type_info):
+    if is_one_word_scalar(type_info) or is_dynamic_bytes(layout, type_info):
         return True
     if (
         type_info is None
@@ -85,18 +177,21 @@ def is_materializable_storage_type(
     next_stack = stack + (type_info.id,)
     occupied_ranges: list[tuple[int, int]] = []
     struct_words = (type_info.num_bytes + 31) // 32
+    hashed = layout.storage_rules.array_storage_scheme == "vyper_legacy_hashed"
     for member in type_info.members:
         member_type = layout.get_type(member.type_id)
         if (
             member_type is None
             or member_type.num_bytes is None
-            or member.byte_size != member_type.num_bytes
+            # Vyper gives a narrow member, such as an address, a word of its own.
+            or member.byte_size < member_type.num_bytes
         ):
             return False
         if member_type.kind == "struct" and member.byte_offset != 0:
             return False
         start = member.slot * 32 + member.byte_offset
-        end = start + member.byte_size
+        # Wide members of an older Vyper struct take one slot and hash onwards.
+        end = start + (32 if hashed else member.byte_size)
         if (
             end > struct_words * 32
             or any(
@@ -143,16 +238,6 @@ def is_queryable_storage_type(
             return False
         current = next_type
 
-    if layout.storage_rules.array_storage_scheme == "vyper_legacy_hashed":
-        return (
-            is_one_word_scalar(current)
-            or (
-                current.kind == "struct"
-                and current.num_bytes is not None
-                and current.num_bytes <= 32
-                and is_materializable_storage_type(layout, current)
-            )
-        )
     return is_materializable_storage_type(layout, current)
 
 
@@ -192,6 +277,7 @@ def plan_compiled_scalar_reads(
                     declaration=declaration,
                     path=path,
                     slot=slot,
+                    word_slot=slot,
                     byte_offset=byte_offset,
                     byte_size=type_info.num_bytes,
                     type_info=type_info,
@@ -200,12 +286,13 @@ def plan_compiled_scalar_reads(
             )
             return
 
-        if is_solidity_dynamic_bytes(layout, type_info):
+        if is_dynamic_bytes(layout, type_info):
             projections.append(
                 CompiledScalarProjection(
                     declaration=declaration,
                     path=path,
                     slot=slot,
+                    word_slot=content_slot(layout, slot),
                     byte_offset=byte_offset,
                     byte_size=byte_size,
                     type_info=type_info,
@@ -218,14 +305,14 @@ def plan_compiled_scalar_reads(
             type_info.kind == "struct"
             and type_info.encoding == "inplace"
             and type_info.members
-            and layout.storage_rules.array_storage_scheme != "vyper_legacy_hashed"
         ):
+            base = content_slot(layout, slot)
             for member in type_info.members:
                 walk(
                     declaration,
                     member.type_id,
                     f"{path}.{member.name}",
-                    slot + member.slot,
+                    (base + member.slot) % _SLOT_COUNT,
                     member.byte_offset,
                     member.byte_size,
                 )
@@ -241,6 +328,7 @@ def plan_compiled_scalar_reads(
                 declaration=declaration,
                 path=path,
                 slot=slot,
+                word_slot=slot,
                 byte_offset=byte_offset,
                 byte_size=byte_size,
                 type_info=type_info,
@@ -265,22 +353,12 @@ def plan_compiled_scalar_reads(
         if projection.status not in {"pending", "pending_dynamic"}:
             bounded.append(projection)
             continue
-        if projection.slot not in admitted:
+        if projection.word_slot not in admitted:
             if len(words) >= max_words:
-                bounded.append(
-                    CompiledScalarProjection(
-                        declaration=projection.declaration,
-                        path=projection.path,
-                        slot=projection.slot,
-                        byte_offset=projection.byte_offset,
-                        byte_size=projection.byte_size,
-                        type_info=projection.type_info,
-                        status="deferred_budget",
-                    )
-                )
+                bounded.append(replace(projection, status="deferred_budget"))
                 continue
-            admitted.add(projection.slot)
-            words.append(projection.slot)
+            admitted.add(projection.word_slot)
+            words.append(projection.word_slot)
         bounded.append(projection)
 
     return CompiledScalarReadPlan(
