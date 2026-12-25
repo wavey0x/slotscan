@@ -1,3 +1,5 @@
+import asyncio
+import re
 import unittest
 
 from web3.exceptions import (
@@ -13,11 +15,23 @@ from app.models.errors import (
     RPCError,
     UnsupportedChainError,
 )
-from app.services.web3_provider import BlockRef, StorageAttempt, Web3Provider
+from app.services.web3_provider import (
+    BlockRef,
+    SharedCodeReader,
+    StorageAttempt,
+    Web3Provider,
+)
 
 
 BLOCK_HASH = "0x" + "ab" * 32
 ADDRESS = "0x" + "11" * 20
+
+
+async def _read_headers(reader):
+    try:
+        return await reader.readuntil(b"\r\n\r\n")
+    except asyncio.IncompleteReadError:
+        return b""
 
 
 class _FakeProvider:
@@ -257,6 +271,34 @@ class StorageAttemptTests(unittest.IsolatedAsyncioTestCase):
                         await reader.eth_call(1, {"to": ADDRESS}, 123)
                     self.assertNotIn("secret-key", str(raised.exception))
 
+    async def test_requests_share_one_keep_alive_connection(self):
+        connections = 0
+        body = b'{"jsonrpc":"2.0","id":0,"result":"0x7b"}'
+
+        async def serve(reader, writer):
+            nonlocal connections
+            connections += 1
+            while headers := await _read_headers(reader):
+                length = re.search(rb"content-length: (\d+)", headers.lower())
+                await reader.readexactly(int(length[1]))
+                writer.write(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n"
+                    b"content-length: %d\r\n\r\n%s" % (len(body), body)
+                )
+                await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        provider = Web3Provider(Settings(RPC_URL_1=f"http://127.0.0.1:{port}"))
+        try:
+            for _ in range(3):
+                self.assertEqual(await provider.get_block_number(1), 123)
+        finally:
+            await provider.close()
+            server.close()
+        self.assertEqual(connections, 1)
+
     async def test_missing_blocks_and_chains_are_client_errors(self):
         async def missing(_selector):
             raise BlockNotFound("Block with id: '0x1' not found.")
@@ -277,6 +319,44 @@ class StorageAttemptTests(unittest.IsolatedAsyncioTestCase):
             await attempt.get_code(2, ADDRESS, 123)
         with self.assertRaises(ValueError):
             await attempt.get_code(1, ADDRESS, 124)
+
+
+class SharedCodeReaderTests(unittest.IsolatedAsyncioTestCase):
+    def make_reader(self, *responses):
+        self.release = asyncio.Event()
+        self.reads = 0
+        pending = list(responses)
+        test = self
+
+        class Provider:
+            async def get_code(self, _chain_id, _address, _block):
+                test.reads += 1
+                response = pending.pop(0)
+                await test.release.wait()
+                if isinstance(response, Exception):
+                    raise response
+                return response
+
+        return SharedCodeReader(Provider())
+
+    async def test_concurrent_and_later_reads_share_one_request(self):
+        reader = self.make_reader(b"\x60")
+        first = asyncio.create_task(reader.get_code(1, ADDRESS.upper(), 5))
+        second = asyncio.create_task(reader.get_code(1, ADDRESS, 5))
+        await asyncio.sleep(0)
+        first.cancel()  # A caller that gives up leaves the read running.
+        self.release.set()
+
+        self.assertEqual(await second, b"\x60")
+        self.assertEqual(await reader.get_code(1, ADDRESS, 5), b"\x60")
+        self.assertEqual(self.reads, 1)
+
+    async def test_a_failed_read_is_not_remembered(self):
+        reader = self.make_reader(RPCError("eth_getCode", "timed out"), b"\x60")
+        self.release.set()
+        with self.assertRaises(RPCError):
+            await reader.get_code(1, ADDRESS, 5)
+        self.assertEqual(await reader.get_code(1, ADDRESS, 5), b"\x60")
 
 
 if __name__ == "__main__":

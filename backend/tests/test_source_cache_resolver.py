@@ -666,7 +666,7 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
                 return_value=None,
             ),
         ):
-            await history._resolve_metadata(1, DIRECT, 200)
+            await history._resolve_metadata(1, DIRECT, 200, provider)
 
         service._fetch_verification.assert_awaited_once_with(1, DIRECT.lower())
 

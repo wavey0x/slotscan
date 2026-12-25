@@ -6,6 +6,7 @@ import logging
 import re
 from typing import Any
 
+from aiohttp import ClientSession, TCPConnector
 from web3 import AsyncWeb3, AsyncHTTPProvider, Web3
 from web3.exceptions import (
     BlockNotFound,
@@ -255,7 +256,7 @@ class StorageAttempt:
         except SlotScanError:
             raise
         except Exception as exc:
-            raise _provider_failure(operation, exc) from exc
+            raise _provider_failure(operation, exc) from None
 
     async def get_code(self, chain_id: int, address: str, block: int | str):
         self._validate_chain(chain_id)
@@ -318,27 +319,37 @@ class Web3Provider:
     def __init__(self, settings: Settings):
         self.settings = settings
         self._instances: dict[int, AsyncWeb3] = {}
+        self._connect_lock = asyncio.Lock()
 
-    def get_web3(self, chain_id: int) -> AsyncWeb3:
-        """Get Web3 instance for chain."""
+    async def get_web3(self, chain_id: int) -> AsyncWeb3:
+        """Get the shared Web3 client for a chain."""
         if chain_id not in self._instances:
-            rpc_url = self.settings.rpc_urls.get(chain_id)
-            if not rpc_url:
-                raise UnsupportedChainError(chain_id)
-
-            provider = AsyncHTTPProvider(
-                rpc_url,
-                request_kwargs={"timeout": self.settings.request_timeout_seconds},
-            )
-            w3 = AsyncWeb3(provider)
-            # Addresses are validated before RPC use. Removing ENS resolution also
-            # avoids web3.py 7.14's async name middleware treating an EIP-1898
-            # block-identifier object as an address-bearing ABI mapping.
-            w3.middleware_onion.remove("ens_name_to_address")
-            w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
-            self._instances[chain_id] = w3
-
+            async with self._connect_lock:
+                if chain_id not in self._instances:
+                    self._instances[chain_id] = await self._connect(chain_id)
         return self._instances[chain_id]
+
+    async def _connect(self, chain_id: int) -> AsyncWeb3:
+        rpc_url = self.settings.rpc_urls.get(chain_id)
+        if not rpc_url:
+            raise UnsupportedChainError(chain_id)
+
+        provider = AsyncHTTPProvider(
+            rpc_url,
+            request_kwargs={"timeout": self.settings.request_timeout_seconds},
+        )
+        # web3.py's own session closes the connection after every request, which
+        # costs a TCP and TLS handshake per call.
+        await provider.cache_async_session(
+            ClientSession(raise_for_status=True, connector=TCPConnector())
+        )
+        w3 = AsyncWeb3(provider)
+        # Addresses are validated before RPC use. Removing ENS resolution also
+        # avoids web3.py 7.14's async name middleware treating an EIP-1898
+        # block-identifier object as an address-bearing ABI mapping.
+        w3.middleware_onion.remove("ens_name_to_address")
+        w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
+        return w3
 
     async def create_storage_attempt(
         self,
@@ -346,7 +357,7 @@ class Web3Provider:
         selector: int | str,
     ) -> StorageAttempt:
         """Capture one client and resolve a selector to an exact block."""
-        web3 = self.get_web3(chain_id)
+        web3 = await self.get_web3(chain_id)
         block_selector: int | str
         if isinstance(selector, int):
             block_selector = selector
@@ -371,7 +382,7 @@ class Web3Provider:
         except BlockNotFound as exc:
             raise InvalidBlockError(f"Block {selector} was not found") from exc
         except Exception as exc:
-            raise _provider_failure("eth_getBlockByNumber", exc) from exc
+            raise _provider_failure("eth_getBlockByNumber", exc) from None
         number = block.get("number")
         block_hash = block.get("hash")
         if number is None or block_hash is None:
@@ -408,7 +419,7 @@ class Web3Provider:
         return attempt
 
     async def _call(self, chain_id: int, operation: str, call):
-        web3 = self.get_web3(chain_id)
+        web3 = await self.get_web3(chain_id)
         try:
             return await asyncio.wait_for(
                 call(web3),
@@ -417,7 +428,7 @@ class Web3Provider:
         except (SlotScanError, TransactionNotFound):
             raise
         except Exception as exc:
-            raise _provider_failure(operation, exc) from exc
+            raise _provider_failure(operation, exc) from None
 
     async def make_request(self, chain_id: int, method: str, params: list) -> dict:
         return await self._call(
@@ -480,3 +491,44 @@ class Web3Provider:
                 block,
             ),
         )
+
+
+class SharedCodeReader:
+    """Read each contract's bytecode at one block once per request.
+
+    A transaction resolves the same contract as a storage owner, as a proxy
+    implementation, and as executing code. Bytecode at a mined block cannot
+    change between those reads.
+    """
+
+    def __init__(self, provider: Web3Provider):
+        self._provider = provider
+        self._codes: dict[tuple[int, str, int | str], asyncio.Task] = {}
+
+    async def get_code(self, chain_id: int, address: str, block: int | str):
+        key = (chain_id, address.lower(), block)
+        task = self._codes.get(key)
+        if task is None:
+            task = asyncio.create_task(
+                self._provider.get_code(chain_id, address, block)
+            )
+            # Every caller may have timed out before the read fails.
+            task.add_done_callback(lambda done: done.cancelled() or done.exception())
+            self._codes[key] = task
+        try:
+            # One caller's timeout must not cancel the read for the others.
+            return await asyncio.shield(task)
+        except Exception:
+            if self._codes.get(key) is task:
+                del self._codes[key]  # Let a retry ask again.
+            raise
+
+    async def get_storage_values(
+        self, chain_id: int, address: str, slots: list[int], block: int | str
+    ) -> dict[int, str]:
+        return await self._provider.get_storage_values(
+            chain_id, address, slots, block
+        )
+
+    async def eth_call(self, chain_id: int, transaction: dict, block: int | str):
+        return await self._provider.eth_call(chain_id, transaction, block)

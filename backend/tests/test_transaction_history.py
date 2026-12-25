@@ -242,6 +242,7 @@ class _HistoryService(TransactionHistoryService):
         chain_id,
         address,
         block_number,
+        code_reader,
         *,
         follow_proxy=True,
         follow_delegation=True,
@@ -267,6 +268,7 @@ class _CountingHistoryService(TransactionHistoryService):
         chain_id,
         address,
         block_number,
+        code_reader,
         *,
         follow_proxy=True,
         follow_delegation=True,
@@ -897,6 +899,44 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_one_slow_contract_does_not_hold_up_the_others(self):
+        release = asyncio.Event()
+        started = []
+
+        class SlowFirstHistoryService(TransactionHistoryService):
+            async def _resolve_metadata(
+                self, chain_id, address, block_number, code_reader, **_options
+            ):
+                started.append(address)
+                if len(started) == 1:
+                    await release.wait()
+                elif len(started) == 4:
+                    release.set()
+                return ContractMetadata(chain_id=chain_id, address=address)
+
+        tracer = TransactionAnalysisService(
+            _NoopProvider(),
+            Settings(MAX_PARALLEL_CONTRACT_RESOLUTIONS=2),
+            TypeDecoder(),
+            trace_cache_repo=_CachedArtifactRepository(artifact()),
+        )
+        service = SlowFirstHistoryService(
+            tracer=tracer,
+            web3_provider=_NoopProvider(),
+            settings=tracer.settings,
+            layout_parser=None,
+            verification_service=object(),
+        )
+        owners = tuple(f"0x{index:040x}" for index in range(1, 5))
+
+        # Two at a time in batches would wait forever for the first contract.
+        await asyncio.wait_for(
+            service.analyze(1, artifact().tx_hash, storage_addresses=owners),
+            timeout=2,
+        )
+
+        self.assertLessEqual(set(owners), set(started))
+
     async def test_expired_resolution_budget_keeps_raw_owners(self):
         tracer = TransactionAnalysisService(
             _NoopProvider(),
@@ -1147,6 +1187,7 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
                 chain_id,
                 address,
                 block_number,
+                code_reader,
                 *,
                 follow_proxy=True,
                 follow_delegation=True,
@@ -1248,6 +1289,7 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
                 chain_id,
                 address,
                 block_number,
+                code_reader,
                 *,
                 follow_proxy=True,
                 follow_delegation=True,
@@ -1428,6 +1470,7 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
                 1,
                 ADDRESS_A,
                 artifact().block_number,
+                _NoopProvider(),
                 follow_proxy=False,
             )
 

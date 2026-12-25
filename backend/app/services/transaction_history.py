@@ -21,7 +21,7 @@ from app.services.tracer import TransactionAnalysisService
 from app.services.tracer.journal import StorageJournal
 from app.services.tracer.preimage_index import PreimageIndex
 from app.services.verification import VerificationService
-from app.services.web3_provider import Web3Provider
+from app.services.web3_provider import SharedCodeReader, Web3Provider
 
 
 logger = logging.getLogger(__name__)
@@ -114,6 +114,7 @@ class TransactionHistoryService:
         retry_semaphore = asyncio.Semaphore(
             max(1, self.settings.contract_resolution_retry_concurrency)
         )
+        code_reader = SharedCodeReader(self.web3_provider)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.settings.transaction_resolution_budget_seconds
 
@@ -151,6 +152,7 @@ class TransactionHistoryService:
                                 chain_id,
                                 target,
                                 artifact.block_number,
+                                code_reader,
                                 follow_proxy=follow_proxy,
                                 follow_delegation=follow_delegation,
                             ),
@@ -195,21 +197,26 @@ class TransactionHistoryService:
         ) -> dict[str, MetadataResolution]:
             """Resolve lazily so a large transaction cannot schedule unbounded work."""
             ordered = tuple(dict.fromkeys(targets))
-            batch_size = max(1, self.settings.max_parallel_contract_resolutions)
             resolved: dict[str, MetadataResolution] = {}
-            for start in range(0, len(ordered), batch_size):
-                if loop.time() >= deadline:
-                    break
-                batch = ordered[start : start + batch_size]
-                batch_results = await asyncio.gather(*(
-                    resolve_target(
+            pending = iter(ordered)
+
+            async def worker() -> None:
+                for target in pending:
+                    if loop.time() >= deadline:
+                        return
+                    resolved[target] = await resolve_target(
                         target,
                         follow_proxy=follow_proxy,
                         follow_delegation=follow_delegation,
                     )
-                    for target in batch
+
+            await asyncio.gather(*(
+                worker()
+                for _ in range(min(
+                    len(ordered),
+                    max(1, self.settings.max_parallel_contract_resolutions),
                 ))
-                resolved.update(zip(batch, batch_results))
+            ))
 
             for target in ordered:
                 resolved.setdefault(
@@ -395,6 +402,7 @@ class TransactionHistoryService:
         chain_id: int,
         address: str,
         block_number: int,
+        code_reader: SharedCodeReader,
         *,
         follow_proxy: bool = True,
         follow_delegation: bool = True,
@@ -403,7 +411,7 @@ class TransactionHistoryService:
         # not permit concurrent operations on one request-scoped session.
         async with async_session_factory() as session:
             resolver = ContractResolver(
-                web3_provider=self.web3_provider,
+                web3_provider=code_reader,
                 settings=self.settings,
                 verification_service=self.verification_service,
                 source_cache_repo=SourceCacheRepository(session),
