@@ -185,9 +185,36 @@ class VyperCompilerLayoutTests(unittest.TestCase):
             },
             sources={"main.vy": "flag Role:\n    ADMIN\n    MINTER\n"},
         )
+        self.assertEqual(layout.variables[0].label, "HashMap[address, Role]")
         roles = layout.get_type(layout.variables[0].type_id)
         self.assertEqual(roles.value_type, "Role")
         self.assertEqual(layout.get_type("Role").num_bytes, 32)
+
+    def test_imported_interfaces_are_named_without_their_file(self):
+        sources = {"main.vy": "from lib import IThing\n", "lib/IThing.vyi": ""}
+        for printed in (
+            "/tmp/tmpk32a/lib/IThing.vyi",
+            "interface lib/IThing.vyi",
+            "IThing.vyi",
+        ):
+            with self.subTest(printed=printed):
+                layout = self._normalize(
+                    {
+                        "one": {"type": printed, "n_slots": 1, "slot": 0},
+                        "many": {
+                            "type": f"HashMap[address, DynArray[{printed}, 3]]",
+                            "n_slots": 1,
+                            "slot": 1,
+                        },
+                    },
+                    sources=sources,
+                )
+                expected = ["IThing", "HashMap[address, DynArray[IThing, 3]]"]
+                for field in ("type_id", "label"):
+                    self.assertEqual(
+                        [getattr(item, field) for item in layout.variables],
+                        expected,
+                    )
 
 
 if __name__ == "__main__":

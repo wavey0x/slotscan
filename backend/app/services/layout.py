@@ -31,7 +31,7 @@ from app.services.namespace_storage import (
     ERC7201_HARNESS_CONTRACT,
     ERC7201_HARNESS_SOURCE,
 )
-from app.services.vyper_types import VyperTypeBuilder
+from app.services.vyper_types import VyperTypeBuilder, name_interfaces
 from app.utils.vyper import (
     SEQUENTIAL_STORAGE,
     parse_vyper_version,
@@ -1364,14 +1364,16 @@ class LayoutParser:
         variables = []
         unexplained: dict[str, StorageType] = {}
         for name, entry in _flatten_vyper_layout(raw_layout):
-            declared = str(entry.get("type", "unknown"))
+            declared = name_interfaces(str(entry.get("type", "unknown")))
             reported = entry.get("n_slots")
             try:
                 type_id, slots = builder.add(declared, strict=True)
+                label = type_id
             except ValueError:
                 slots = None
             if slots is None or reported not in {None, slots}:
                 slots = reported or 1
+                label = declared
                 type_id = declared if reported is None else f"{declared} ({slots} slots)"
                 # A struct without members reads as "contents unknown".
                 unexplained[type_id] = StorageType(
@@ -1389,7 +1391,7 @@ class LayoutParser:
                     offset=0,  # Vyper never shares a slot between variables.
                     size=slots * 32,
                     type_id=type_id,
-                    label=declared,
+                    label=label,
                 )
             )
         variables.sort(key=lambda variable: variable.slot)
