@@ -53,6 +53,9 @@ through structs and arrays, so nesting needs no special cases. It returns one
 - Trace artifacts are transaction-scoped and keyed by `(chain_id, tx_hash)`.
 - Contract projections are derived and are not duplicated in the trace cache.
 - Historical address/proxy/layout associations are keyed by block.
+- An unverified contract may borrow a layout from a verified contract whose code
+  hash is identical. The source cache finds those twins, and the layout is used
+  only when compiling the source reproduces the deployed bytecode.
 - Raw compiler input/output, AST, storage/transient layouts, settings, exact build identifier, and source hashes are retained by fingerprint.
 - Trace artifacts and parsed layouts use only the current application shape.
   Incompatible changes invalidate those reproducible caches instead of adding

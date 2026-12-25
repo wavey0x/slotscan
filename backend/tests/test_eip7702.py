@@ -63,12 +63,6 @@ class _NoWriteRepository:
     async def get_at_block(self, chain_id, address, block_number):
         return None
 
-    async def get_layout_by_code_hash(self, code_hash):
-        return None
-
-    async def save(self, metadata):
-        self.save_calls.append(("latest", metadata.address))
-
     async def save_at_block(self, metadata, block_number):
         self.save_calls.append((block_number, metadata.address))
 

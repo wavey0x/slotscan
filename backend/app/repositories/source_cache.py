@@ -34,6 +34,27 @@ class SourceCacheRepository:
         result = await self.session.execute(statement)
         return result.scalar_one_or_none()
 
+    async def get_verified_twins(
+        self,
+        chain_id: int,
+        code_hash: str,
+        *,
+        limit: int,
+    ) -> list[ContractSourceCache]:
+        """Return verified sources for contracts with exactly this code."""
+        statement = (
+            select(ContractSourceCache)
+            .where(
+                ContractSourceCache.chain_id == chain_id,
+                ContractSourceCache.code_hash == code_hash.lower(),
+                ContractSourceCache.status == "verified",
+            )
+            .order_by(ContractSourceCache.code_address)
+            .limit(limit)
+        )
+        result = await self.session.execute(statement)
+        return list(result.scalars())
+
     async def save_verified(
         self,
         chain_id: int,

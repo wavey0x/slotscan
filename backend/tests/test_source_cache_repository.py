@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.db import create_database_engine
 from app.models.database import (
     CompilerArtifact,
-    Contract,
     ContractSourceCache,
     HistoricalContractResolution,
     TransactionTraceArtifact,
@@ -32,6 +31,7 @@ from tests.sqlite_utils import upgrade_database
 
 
 ADDRESS = "0x" + "11" * 20
+SOURCE = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
 CODE_HASH = "0x" + "aa" * 32
 
 
@@ -65,7 +65,7 @@ class SQLiteRepositoryTests(unittest.IsolatedAsyncioTestCase):
                 storage_layout=layout,
                 compiler_artifact_fingerprint="11" * 32,
                 layout_provenance="verified_exact",
-                layout_source_address=ADDRESS,
+                layout_source_address=SOURCE,
             )
             updated_metadata = replace(initial_metadata, name="Updated")
             initial_artifact = RawCompilerArtifact(
@@ -105,7 +105,6 @@ class SQLiteRepositoryTests(unittest.IsolatedAsyncioTestCase):
             try:
                 async with session_factory() as session:
                     contract_repository = ContractRepository(session)
-                    await contract_repository.save(initial_metadata)
                     await contract_repository.save_at_block(
                         initial_metadata,
                         block_number=20_000_000,
@@ -126,7 +125,6 @@ class SQLiteRepositoryTests(unittest.IsolatedAsyncioTestCase):
 
                 async with session_factory() as session:
                     contract_repository = ContractRepository(session)
-                    await contract_repository.save(updated_metadata)
                     await contract_repository.save_at_block(
                         updated_metadata,
                         block_number=20_000_000,
@@ -140,7 +138,6 @@ class SQLiteRepositoryTests(unittest.IsolatedAsyncioTestCase):
                     await TraceCacheRepository(session).save(updated_trace)
 
                 async with session_factory() as session:
-                    contract = await ContractRepository(session).get(1, ADDRESS)
                     historical = await ContractRepository(session).get_at_block(
                         1,
                         ADDRESS,
@@ -175,11 +172,16 @@ class SQLiteRepositoryTests(unittest.IsolatedAsyncioTestCase):
                             root_succeeded=updated_trace.root_succeeded,
                         ),
                     )
-                    created_at = contract.created_at
+                    created_at = historical.created_at
                     checked_at = source.checked_at
 
-                    self.assertEqual(contract.name, "Updated")
                     self.assertEqual(historical.name, "Updated")
+                    self.assertEqual(
+                        ContractRepository(session)
+                        .to_metadata(historical)
+                        .layout_source_address,
+                        SOURCE,
+                    )
                     self.assertEqual(artifact.compiler_output["version"], 2)
                     self.assertEqual(artifact.compiler_output["payload"], large_json)
                     self.assertEqual(source.status, "not_found")
@@ -199,7 +201,6 @@ class SQLiteRepositoryTests(unittest.IsolatedAsyncioTestCase):
             try:
                 async with reopened_factory() as session:
                     for model in (
-                        Contract,
                         HistoricalContractResolution,
                         CompilerArtifact,
                         ContractSourceCache,
@@ -210,10 +211,9 @@ class SQLiteRepositoryTests(unittest.IsolatedAsyncioTestCase):
                         )
                         self.assertEqual(count, 1)
 
-                    reopened_contract = await ContractRepository(session).get(
-                        1,
-                        ADDRESS,
-                    )
+                    reopened_contract = await ContractRepository(
+                        session
+                    ).get_at_block(1, ADDRESS, 20_000_000)
                     reopened_source = await SourceCacheRepository(session).get(
                         1,
                         ADDRESS,
@@ -227,3 +227,42 @@ class SQLiteRepositoryTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    async def test_verified_twins_match_chain_code_and_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "slotscan.sqlite3"
+            upgrade_database(database_path)
+            engine = create_database_engine(database_path)
+            verified = VerificationResult(
+                source="sourcify", match_type="exact_match", name="Twin"
+            )
+            addresses = ["0x" + f"{index:040x}" for index in range(1, 7)]
+            try:
+                async with async_sessionmaker(engine)() as session:
+                    repository = SourceCacheRepository(session)
+                    for address in reversed(addresses[:3]):
+                        await repository.save_verified(
+                            1, address, CODE_HASH, verified
+                        )
+                    await repository.save_verified(
+                        10, addresses[3], CODE_HASH, verified
+                    )
+                    await repository.save_verified(
+                        1, addresses[4], "0x" + "bb" * 32, verified
+                    )
+                    await repository.save_not_found(1, addresses[5], CODE_HASH)
+
+                    twins = await repository.get_verified_twins(
+                        1, CODE_HASH.upper().replace("0X", "0x"), limit=2
+                    )
+                    every_twin = await repository.get_verified_twins(
+                        1, CODE_HASH, limit=10
+                    )
+                self.assertEqual(
+                    [twin.code_address for twin in twins], addresses[:2]
+                )
+                self.assertEqual(
+                    [twin.code_address for twin in every_twin], addresses[:3]
+                )
+            finally:
+                await engine.dispose()
