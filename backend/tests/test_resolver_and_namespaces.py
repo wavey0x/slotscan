@@ -333,6 +333,25 @@ symbol: public(String[32])
         )
         self.assertEqual(match["path"], f"roles[{account}]")
 
+    def test_sequential_vyper_reproduces_compiler_rounding_of_huge_arrays(self):
+        # Curve's LiquidityGaugeV3+ declares two 10**29-entry histories. On
+        # mainnet the mapping after them hashes from the float-rounded base.
+        source = """
+period_timestamp: public(uint256[100000000000000000000000000000])
+integrate_inv_supply: public(uint256[100000000000000000000000000000])
+integrate_inv_supply_of: public(HashMap[address, uint256])
+"""
+
+        def slots(version):
+            layout = NamespaceStorageParser().parse_vyper_storage(
+                {"Gauge.vy": source}, "Gauge", version
+            )
+            return [variable.slot for variable in layout.variables]
+
+        rounded = 99999999999999991433150857216
+        self.assertEqual(slots("0.2.15"), [0, rounded, 2 * rounded])
+        self.assertEqual(slots("0.2.12"), [0, 1, 2])
+
     def test_legacy_vyper_layout_matches_compiler_allocation(self):
         source = """
 # @version 0.2.16

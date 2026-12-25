@@ -1656,7 +1656,7 @@ class NamespaceStorageParser:
                 provenance="source_inference",
                 confidence="inferred",
             ))
-            state_slot += allocated_slots
+            state_slot += policy.slots_reserved(allocated_slots)
 
         if policy.lock_scheme == LOCK_SENTINEL:
             for offset, lock in enumerate(locks):
