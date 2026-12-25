@@ -8,7 +8,7 @@ import {
   contractResolutionStatus,
 } from '@/lib/contract-resolution';
 import type { ContractHistoryResponse } from '@/lib/types';
-import { cn, truncateAddress } from '@/lib/utils';
+import { cn, truncateAddress, truncateHash } from '@/lib/utils';
 
 export function FullAddress({
   address,
@@ -28,7 +28,8 @@ export function FullAddress({
         title="View on Etherscan"
         className="min-w-0 text-gray-700 [overflow-wrap:anywhere]"
       >
-        {address}
+        <span className="sm:hidden">{truncateHash(address, 8)}</span>
+        <span className="hidden sm:inline">{address}</span>
       </a>
       <CopyButton value={address} label={copyLabel} className="-my-0.5" />
     </span>

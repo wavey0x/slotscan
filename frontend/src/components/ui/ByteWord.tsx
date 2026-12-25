@@ -13,11 +13,6 @@ function wordBytes(word: string): string[] {
   return word.replace(/^0x/, '').padStart(WORD_BYTES * 2, '0').match(/../g) ?? [];
 }
 
-export function changedByteCount(before: string, after: string): number {
-  const beforeBytes = wordBytes(before);
-  return wordBytes(after).filter((byte, index) => byte !== beforeBytes[index]).length;
-}
-
 export function byteRangeLabel({ offset, size }: Pick<WordField, 'offset' | 'size'>): string {
   return size === 1 ? `b${offset}` : `b${offset}–${offset + size - 1}`;
 }

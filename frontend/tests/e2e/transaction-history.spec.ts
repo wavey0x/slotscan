@@ -856,6 +856,7 @@ test('one changed packed member takes one line and keeps its history in the deta
   const detail = page.getByTestId('slot-detail');
   await expect(detail.getByTestId('full-storage-path')).toContainText(
     'userVests[0x12340000000000000000000000000000000000e8',
+    { useInnerText: true },
   );
   await expect(detail).toContainText('uint64');
   const writes = detail.getByTestId('slot-write');
@@ -864,7 +865,6 @@ test('one changed packed member takes one line and keeps its history in the deta
   await expect(writes.first().getByTestId('value-difference')).toHaveText('+2000000000000000000');
   await expect(writes.first()).toContainText('step 1044');
   await expect(detail.getByTestId('byte-word')).toHaveCount(2);
-  await expect(detail).toContainText('32 of 32 bytes changed');
   await detail.getByRole('button', { name: 'Copy new word' }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(`0x${'01'.repeat(32)}`);
 
@@ -1097,6 +1097,36 @@ test('the detail copies each key and names the code that wrote', async ({ page }
   await expect.poll(clipboard).toBe(slot.slot);
   await detail.getByRole('button', { name: 'Copy implementation address 0x8888…8888' }).click();
   await expect.poll(clipboard).toBe(implementation);
+});
+
+test('a two-key path takes one line on a phone and shows full keys on wide screens', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const owner = '0xfeb4acf3df3cdea7399794d0869ef76a6efaff52';
+  const spender = '0x200c92dd85730872ab6a1e7d5e40a067066257cf';
+  await openReport(page, [namedContract('Vault', '66', [{
+    ...scalar('allowance', 25, 1700, '600', '699634074788'),
+    slot: `0x${'ab'.repeat(32)}`,
+    variable_path: `allowance[${owner}][${spender}]`,
+    is_static_slot: false,
+    is_mapping: true,
+    params: [owner, spender].map((value) => ({ type: 'address', value, label: null })),
+  }])]);
+  await page.getByTestId('write-row').getByRole('button').click();
+
+  const detail = page.getByTestId('slot-detail');
+  const path = detail.getByTestId('full-storage-path');
+  for (const width of [390, 360]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(path).toHaveText(/^allowance\[0xfeb4…ff52\s*\]\[0x200c…57cf\s*\]$/, { useInnerText: true });
+    expect((await path.boundingBox())!.height).toBeLessThan(24);
+    await expect(detail.getByText('0xabababab…abababab', { exact: true })).toBeVisible();
+    expect(await pageOverflow(page)).toEqual([]);
+  }
+  await path.getByRole('button', { name: 'Copy mapping key 0x200c…57cf' }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(spender);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(path).toHaveText(new RegExp(`${owner}\\s*\\]\\[${spender}`), { useInnerText: true });
 });
 
 test('transaction controls share one compact row at wide widths', async ({ page }) => {

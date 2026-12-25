@@ -1,5 +1,5 @@
 import { ReactNode } from 'react';
-import { ByteWord, byteRangeLabel, changedByteCount } from '@/components/ui/ByteWord';
+import { ByteWord, byteRangeLabel } from '@/components/ui/ByteWord';
 import { CompactValue, DigitGroups } from '@/components/ui/CompactValue';
 import { CopyButton } from '@/components/ui/CopyButton';
 import { FullStoragePath } from '@/components/ui/StoragePath';
@@ -8,7 +8,7 @@ import { deriveStorageIdentity, storageIdentityMetadata } from '@/lib/storage-id
 import { digitGroups, integerValue } from '@/lib/storage-value';
 import { FieldChange, StorageWrite, WriteRow, writeFields } from '@/lib/transaction-view';
 import type { ContractHistoryResponse } from '@/lib/types';
-import { cn, truncateAddress } from '@/lib/utils';
+import { cn, truncateAddress, truncateHash } from '@/lib/utils';
 
 function Entry({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -127,9 +127,6 @@ export function SlotDetail({
     slot.confidence === 'inferred' ? 'inferred' : null,
   ].filter(Boolean).join(' · ');
   const implementations = writtenBy(contract);
-  const changedBytes = word.before !== null && word.after !== null
-    ? changedByteCount(word.before, word.after)
-    : null;
 
   return (
     <dl
@@ -138,8 +135,10 @@ export function SlotDetail({
     >
       {(identity.path || metadata) && (
         <Entry label="Variable">
-          {identity.path && <FullStoragePath path={identity.path} chainId={chain} />}
-          {metadata && <span className="font-mono text-2xs text-gray-400">{metadata}</span>}
+          <span className="flex flex-wrap items-baseline gap-x-3 sm:block">
+            {identity.path && <FullStoragePath path={identity.path} chainId={chain} />}
+            {metadata && <span className="font-mono text-2xs text-gray-400">{metadata}</span>}
+          </span>
         </Entry>
       )}
       {writes.length > 0 && (
@@ -168,20 +167,20 @@ export function SlotDetail({
           label="After"
           copyLabel="Copy new word"
         />
-        <div className="mt-1.5 flex flex-wrap gap-x-4 text-gray-500">
-          {changedBytes !== null && (
-            <span>{changedBytes === 0 ? 'No bytes changed' : `${changedBytes} of 32 bytes changed`}</span>
-          )}
-          {packed && [...packed].reverse().map((field) => (
-            <span key={field.name} className="font-mono">
-              {field.name} <span className="text-gray-400">{byteRangeLabel(field)}</span>
-            </span>
-          ))}
-        </div>
+        {packed && (
+          <div className="mt-1.5 flex flex-wrap gap-x-4 font-mono text-gray-500">
+            {[...packed].reverse().map((field) => (
+              <span key={field.name}>
+                {field.name} <span className="text-gray-400">{byteRangeLabel(field)}</span>
+              </span>
+            ))}
+          </div>
+        )}
       </Entry>
       <Entry label="Slot">
         <span className="flex min-w-0 items-center gap-0.5 font-mono text-gray-700">
-          <span className="min-w-0 [overflow-wrap:anywhere]">{slot.slot}</span>
+          <span className="sm:hidden">{truncateHash(slot.slot, 8)}</span>
+          <span className="hidden min-w-0 [overflow-wrap:anywhere] sm:inline">{slot.slot}</span>
           <CopyButton value={slot.slot} label="Copy slot" className="-my-0.5" />
         </span>
       </Entry>
