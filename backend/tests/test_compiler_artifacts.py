@@ -104,25 +104,23 @@ def _solidity_output():
 
 
 class CompilerArtifactTests(unittest.TestCase):
-    def test_standard_input_retains_ast_storage_and_transient_layouts(self):
-        parser = LayoutParser()
-        standard_input = parser.build_solidity_standard_input(
-            {"C.sol": "contract C {}"},
-            {"optimizer": {"enabled": True, "runs": 200}},
-        )
-        selection = standard_input["settings"]["outputSelection"]["*"]
-        self.assertEqual(selection[""], ["ast"])
-        self.assertEqual(
-            selection["*"],
-            [
-                "storageLayout",
-                "transientStorageLayout",
-                "metadata",
-                "evm.deployedBytecode.object",
-                "evm.deployedBytecode.immutableReferences",
-                "evm.deployedBytecode.linkReferences",
-            ],
-        )
+    def test_standard_input_asks_for_runtime_code_only_when_it_is_compared(self):
+        layouts = ["storageLayout", "transientStorageLayout", "metadata"]
+        runtime = [
+            "evm.deployedBytecode.object",
+            "evm.deployedBytecode.immutableReferences",
+            "evm.deployedBytecode.linkReferences",
+        ]
+        for include_runtime, expected in ((False, layouts), (True, layouts + runtime)):
+            with self.subTest(include_runtime=include_runtime):
+                standard_input = LayoutParser().build_solidity_standard_input(
+                    {"C.sol": "contract C { uint256 value; }"},
+                    None,
+                    include_runtime=include_runtime,
+                )
+                selection = standard_input["settings"]["outputSelection"]["*"]
+                self.assertEqual(selection[""], ["ast"])
+                self.assertEqual(selection["*"], expected)
 
     def test_fingerprint_covers_exact_compiler_input(self):
         parser = LayoutParser()

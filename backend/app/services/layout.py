@@ -282,11 +282,13 @@ class LayoutParser:
         metadata_settings: Optional[dict] = None,
         contract_fqname: Optional[str] = None,
         compiler_artifact_repo: CompilerArtifactRepository | None = None,
+        include_runtime: bool = False,
     ) -> tuple[StorageLayout, RawCompilerArtifact]:
         standard_input = self.build_solidity_standard_input(
             sources,
             compiler_settings,
             metadata_settings,
+            include_runtime=include_runtime,
         )
         pipeline = "solc-standard-json"
         fingerprint = self.artifact_fingerprint(
@@ -313,6 +315,7 @@ class LayoutParser:
                 version=compiler_version,
                 settings=compiler_settings,
                 metadata_settings=metadata_settings,
+                include_runtime=include_runtime,
             )
             if compiled_input != standard_input:
                 raise CompilationError("Solidity compiler input changed unexpectedly")
@@ -492,25 +495,33 @@ class LayoutParser:
         except (ValueError, IndexError):
             return (0, 0, 0)
 
+    def solc_reports_layout(self, version: str) -> bool:
+        """Whether this Solidity version can output a storage layout."""
+        return (
+            self._parse_version_tuple(self._normalize_version(version))
+            >= MIN_SOLC_VERSION_FOR_LAYOUT
+        )
+
     async def _compile_with_layout(
         self,
         sources: dict[str, str],
         version: str,
         settings: Optional[dict],
         metadata_settings: Optional[dict] = None,
+        include_runtime: bool = False,
     ) -> tuple[dict, dict]:
         """Compile sources with storageLayout output enabled."""
         normalized_version = await self._ensure_solc_version(version)
 
         # Check if this Solidity version supports storage layout output
-        version_tuple = self._parse_version_tuple(normalized_version)
-        if version_tuple < MIN_SOLC_VERSION_FOR_LAYOUT:
+        if not self.solc_reports_layout(normalized_version):
             raise UnsupportedCompilerVersionError(normalized_version)
 
         standard_input = self.build_solidity_standard_input(
             sources,
             settings,
             metadata_settings,
+            include_runtime=include_runtime,
         )
 
         try:
@@ -642,8 +653,14 @@ class LayoutParser:
         sources: dict[str, str],
         settings: Optional[dict],
         metadata_settings: Optional[dict] = None,
+        *,
+        include_runtime: bool = False,
     ) -> dict:
-        """Build the canonical compiler input used for fingerprinting/compilation."""
+        """Build the canonical compiler input used for fingerprinting/compilation.
+
+        A layout needs only analysis. Generating the runtime code as well can
+        take a large contract from under a second to most of a minute.
+        """
         source_size = sum(len(content.encode("utf-8")) for content in sources.values())
         if source_size > self.settings.max_compilation_input_bytes:
             raise CompilationError(
@@ -658,9 +675,15 @@ class LayoutParser:
                         "storageLayout",
                         "transientStorageLayout",
                         "metadata",
-                        "evm.deployedBytecode.object",
-                        "evm.deployedBytecode.immutableReferences",
-                        "evm.deployedBytecode.linkReferences",
+                        *(
+                            (
+                                "evm.deployedBytecode.object",
+                                "evm.deployedBytecode.immutableReferences",
+                                "evm.deployedBytecode.linkReferences",
+                            )
+                            if include_runtime
+                            else ()
+                        ),
                     ],
                     "": ["ast"],
                 }

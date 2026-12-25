@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from eth_abi import encode
 from web3 import Web3
 
@@ -12,7 +12,8 @@ from app.models.domain import (
     StorageVariable,
     VerificationResult,
 )
-from app.models.errors import ExecutionFailedError, RPCError
+from app.models.errors import CompilationError, ExecutionFailedError, RPCError
+from app.services.layout import LayoutParser
 from app.services.namespace_storage import (
     NamespaceStorageParser,
     compute_erc7201_root,
@@ -1261,33 +1262,74 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-    async def test_verified_sources_without_layout_are_not_compiled_by_resolver(self):
+    async def test_verified_source_without_a_layout_is_compiled_before_inferring(self):
+        source = "contract C { uint256 total; }"
+
         class SourceOnlyResolver(_Resolver):
+            compiler_version = "0.8.30"
+
             async def _fetch_verification(self, chain_id, address):
                 return VerificationResult(
                     source="etherscan",
                     match_type="full",
-                    name="NeedsCompilation",
-                    compiler_version="0.8.30",
-                    sources={"C.sol": "contract NeedsCompilation {}"},
+                    name="C",
+                    compiler_version=self.compiler_version,
+                    sources={"C.sol": source},
                     storage_layout=None,
                 )
 
-        parser = SimpleNamespace(
-            parse_from_raw_layout=AsyncMock(side_effect=AssertionError("not expected")),
-            parse_with_artifact=AsyncMock(side_effect=AssertionError("must not compile")),
-            parse_vyper_with_artifact=AsyncMock(
-                side_effect=AssertionError("must not compile")
-            ),
+        parser = LayoutParser()
+        # Slot 7 can only come from the compiler; the source alone says 0.
+        layout = parser.parse_from_raw_layout(
+            "C",
+            {
+                "storage": [
+                    {
+                        "astId": 1,
+                        "contract": "C.sol:C",
+                        "label": "total",
+                        "offset": 0,
+                        "slot": "7",
+                        "type": "t_uint256",
+                    }
+                ],
+                "types": {
+                    "t_uint256": {
+                        "encoding": "inplace",
+                        "label": "uint256",
+                        "numberOfBytes": "32",
+                    }
+                },
+            },
         )
-        resolver = SourceOnlyResolver(object(), Settings(), layout_parser=parser)
-
-        metadata = await resolver.resolve(1, ADDRESS, 123)
-
-        self.assertTrue(metadata.is_verified)
-        self.assertIsNone(metadata.storage_layout)
-        parser.parse_with_artifact.assert_not_awaited()
-        parser.parse_vyper_with_artifact.assert_not_awaited()
+        artifact = parser._make_artifact(
+            language="Solidity",
+            compiler_version="0.8.30",
+            pipeline="solc-standard-json",
+            standard_input={},
+            compiler_output={"contracts": {}, "sources": {}},
+            sources={"C.sol": source},
+        )
+        compiled = AsyncMock(return_value=(layout, artifact))
+        failing = AsyncMock(side_effect=CompilationError("not preinstalled"))
+        for version, compiler, slot, confidence, attempts in (
+            ("0.8.30", compiled, 7, "exact", 1),
+            ("0.8.30", failing, 0, "inferred", 1),
+            ("0.4.24", AsyncMock(), 0, "inferred", 0),
+        ):
+            with self.subTest(version=version, confidence=confidence):
+                resolver = SourceOnlyResolver(
+                    object(), Settings(), layout_parser=parser
+                )
+                resolver.compiler_version = version
+                with patch.object(parser, "parse_with_artifact", compiler):
+                    metadata = await resolver.resolve(1, ADDRESS, 123)
+                (variable,) = metadata.storage_layout.variables
+                self.assertEqual(
+                    (variable.name, variable.slot, variable.confidence),
+                    ("total", slot, confidence),
+                )
+                self.assertEqual(compiler.await_count, attempts)
 
     async def test_supplied_empty_compiler_layout_is_preserved(self):
         resolver = _Resolver(object(), Settings())

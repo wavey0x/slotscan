@@ -293,11 +293,21 @@ class ContractResolver:
                 for source in verification.sources.values()
             )
         )
+        # Without a published layout, compile rather than infer from the source.
         if (
-            has_erc7201_annotation
-            and verification
+            verification
             and verification.sources
             and verification.compiler_version
+            and language == "Solidity"
+            and (
+                has_erc7201_annotation
+                or (
+                    parsed_layout is None
+                    and self.layout_parser.solc_reports_layout(
+                        verification.compiler_version
+                    )
+                )
+            )
         ):
             compilation_target = None
             if (
@@ -345,7 +355,7 @@ class ContractResolver:
                         parsed_layout.types[type_id] = type_info
             except Exception as e:
                 logger.warning(
-                    "Exact ERC-7201 compiler evidence unavailable for %s: %s",
+                    "Exact Solidity layout unavailable for %s: %s",
                     code_address,
                     e,
                 )
@@ -669,6 +679,7 @@ class ContractResolver:
                     metadata_settings=verification.compiler_settings,
                     contract_fqname=compilation_target,
                     compiler_artifact_repo=self.compiler_artifact_repo,
+                    include_runtime=True,
                 )
                 if not self._artifact_matches_runtime(
                     artifact,
