@@ -81,6 +81,5 @@ The frontend runs at [localhost:3000](http://localhost:3000) and the API at
 
 ## Development
 
-Product behavior and invariants are defined in
-[`REQUIREMENTS.md`](REQUIREMENTS.md). Repository conventions and proportional
-validation requirements are defined in [`AGENTS.md`](AGENTS.md).
+Repository conventions and proportional validation requirements are defined in
+[`AGENTS.md`](AGENTS.md).

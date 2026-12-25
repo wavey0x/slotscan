@@ -46,10 +46,18 @@ through structs and arrays, so nesting needs no special cases. It returns one
 - A slot with neither a declaration nor a preimage stays raw. It is never
   attributed by proximity to a base slot.
 
+## Layout comparison
+
+Comparison covers exact compiler layouts and physical storage shape. It reports
+conflicts as facts: it never calls an upgrade or a contract safe, never gives a
+score, and is unavailable rather than partial when the analysis is incomplete.
+
 ## Persistence
 
 - One local SQLite database stores all reproducible caches. Connections use WAL
   mode, `synchronous=NORMAL`, foreign keys, and a five-second busy timeout.
+  This assumes one API process on local storage; revisit the database before
+  adding API hosts or sustained concurrent writes.
 - Trace artifacts are transaction-scoped and keyed by `(chain_id, tx_hash)`.
 - Contract projections are derived and are not duplicated in the trace cache.
 - Historical address/proxy/layout associations are keyed by block.
