@@ -8,6 +8,10 @@ from app.api.slot_responses import group_changes_by_slot
 from app.models.domain import StorageLayout, StorageType, StorageVariable
 from app.services.layout_index import array_packing
 from app.services.namespace_storage import NamespaceStorageParser
+from app.services.storage_rules import (
+    compute_solidity_mapping_slot,
+    encode_mapping_key,
+)
 from app.config import Settings
 from app.services.decoder import TypeDecoder
 from app.services.layout import LayoutParser
@@ -15,12 +19,17 @@ from app.services.tracer.tracer import TransactionAnalysisService
 from app.services.tracer.preimage_index import PreimageIndex
 from app.services.tracer.preimage_resolver import PreimageResolver
 from app.services.tracer.slot_resolver import SlotResolver, decode_mapping_key
-from app.utils.slots import compute_mapping_slot, encode_mapping_key
 
 
 def resolve(layout, slot, lookup=None):
     slot = int(slot, 16) if isinstance(slot, str) else slot
     return SlotResolver(layout, PreimageIndex.from_hex(lookup)).resolve(slot)
+
+
+def _mapping_slot(base_slot, key, key_type):
+    return compute_solidity_mapping_slot(
+        base_slot, encode_mapping_key(key_type, key)
+    )
 
 
 class MappingSlotTests(unittest.TestCase):
@@ -326,28 +335,28 @@ def five():
     def test_dynamic_bytes_uses_unpadded_contents(self):
         slot_word = encode(["uint256"], [7])
         expected = int.from_bytes(Web3.keccak(b"abc" + slot_word), "big")
-        self.assertEqual(compute_mapping_slot(7, b"abc", "bytes"), expected)
+        self.assertEqual(_mapping_slot(7, b"abc", "bytes"), expected)
 
     def test_string_uses_utf8_contents(self):
         slot_word = encode(["uint256"], [2])
         expected = int.from_bytes(Web3.keccak("héllo".encode() + slot_word), "big")
-        self.assertEqual(compute_mapping_slot(2, "héllo", "string"), expected)
+        self.assertEqual(_mapping_slot(2, "héllo", "string"), expected)
 
     def test_fixed_bytes_is_abi_word_not_dynamic_bytes(self):
-        self.assertEqual(encode_mapping_key(b"\xab", "bytes1"), b"\xab" + bytes(31))
+        self.assertEqual(encode_mapping_key("bytes1", b"\xab"), b"\xab" + bytes(31))
         self.assertNotEqual(
-            compute_mapping_slot(1, b"\xab", "bytes1"),
-            compute_mapping_slot(1, b"\xab", "bytes"),
+            _mapping_slot(1, b"\xab", "bytes1"),
+            _mapping_slot(1, b"\xab", "bytes"),
         )
 
     def test_bool_enum_and_signed_integer(self):
-        self.assertEqual(encode_mapping_key(True, "bool"), bytes(31) + b"\x01")
-        self.assertEqual(encode_mapping_key(3, "t_enum$_Status_$42"), bytes(31) + b"\x03")
-        self.assertEqual(encode_mapping_key(-1, "int8"), bytes([0xFF]) * 32)
+        self.assertEqual(encode_mapping_key("bool", True), bytes(31) + b"\x01")
+        self.assertEqual(encode_mapping_key("t_enum$_Status_$42", 3), bytes(31) + b"\x03")
+        self.assertEqual(encode_mapping_key("int8", -1), bytes([0xFF]) * 32)
 
     def test_unknown_mapping_key_type_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unsupported mapping key type"):
-            compute_mapping_slot(0, "anything", "SomeStruct")
+            _mapping_slot(0, "anything", "SomeStruct")
 
     def test_runtime_string_preimage_uses_declared_key_type(self):
         value_type = StorageType("t_uint256", "uint256", "value", "inplace", 32)

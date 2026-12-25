@@ -392,7 +392,7 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             layout_parser=parser,
         )
 
-        result = await resolver.resolve(1, DIRECT)
+        result = await resolver.resolve(1, DIRECT, 123)
 
         self.assertFalse(result.is_verified)
         self.assertEqual(result.layout_provenance, "bytecode_equivalent")
@@ -425,7 +425,7 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             layout_parser=parser,
         )
 
-        result = await resolver.resolve(1, DIRECT)
+        result = await resolver.resolve(1, DIRECT, 123)
 
         self.assertIsNone(result.storage_layout)
         self.assertIsNone(result.layout_provenance)
@@ -452,7 +452,7 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             layout_parser=parser,
         )
 
-        result = await resolver.resolve(1, DIRECT)
+        result = await resolver.resolve(1, DIRECT, 123)
 
         self.assertFalse(result.is_verified)
         self.assertEqual(result.layout_provenance, "bytecode_equivalent")
@@ -489,7 +489,7 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             layout_parser=parser,
         )
 
-        result = await resolver.resolve(1, DIRECT)
+        result = await resolver.resolve(1, DIRECT, 123)
 
         self.assertIsNone(result.storage_layout)
         self.assertIsNone(result.layout_provenance)
@@ -514,8 +514,8 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             _MemorySourceCache(),
         )
 
-        first = await resolver.resolve(1, DIRECT)
-        second = await resolver.resolve(1, DIRECT_B)
+        first = await resolver.resolve(1, DIRECT, 123)
+        second = await resolver.resolve(1, DIRECT_B, 123)
 
         self.assertEqual(first.name, DIRECT.lower())
         self.assertEqual(second.name, DIRECT_B.lower())

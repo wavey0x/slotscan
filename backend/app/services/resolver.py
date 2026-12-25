@@ -122,7 +122,7 @@ class ContractResolver:
         self,
         chain_id: int,
         address: str,
-        block_number: Optional[int] = None,
+        block_number: int,
         follow_proxy: bool = True,
         follow_delegation: bool = True,
     ) -> ContractMetadata:
@@ -196,11 +196,7 @@ class ContractResolver:
                 return result
         verification_code_hash = Web3.keccak(verification_bytecode).hex()
 
-        if (
-            self.use_binding_cache
-            and self.contract_repo
-            and block_number is not None
-        ):
+        if self.use_binding_cache and self.contract_repo:
             historical = await self.contract_repo.get_at_block(
                 chain_id, address, block_number
             )
@@ -526,7 +522,7 @@ class ContractResolver:
         authority_address: str,
         designator_hash: str,
         delegate_address: str,
-        block_number: Optional[int],
+        block_number: int,
     ) -> ContractMetadata:
         """Compose delegate code metadata with authority storage identity."""
         try:
@@ -897,30 +893,24 @@ class ContractResolver:
         self,
         metadata: ContractMetadata,
         *,
-        block_number: Optional[int],
+        block_number: int,
         follow_proxy: bool,
     ) -> None:
-        if (
-            self.use_binding_cache
-            and follow_proxy
-            and self.contract_repo
-            and block_number is not None
-        ):
+        if self.use_binding_cache and follow_proxy and self.contract_repo:
             await self.contract_repo.save_at_block(metadata, block_number)
 
     async def _read_code(
         self,
         chain_id: int,
         address: str,
-        block: Optional[int],
+        block: int,
     ) -> bytes:
-        block_id = block if block is not None else "latest"
-        code = await self.web3_provider.get_code(chain_id, address, block_id)
+        code = await self.web3_provider.get_code(chain_id, address, block)
         raw = bytes(code)
         return b"" if raw in {b"", b"0x"} else raw
 
     async def _check_is_contract(
-        self, chain_id: int, address: str, block: Optional[int]
+        self, chain_id: int, address: str, block: int
     ) -> bytes:
         """Check if address is a contract and return bytecode."""
         code = await self._read_code(chain_id, address, block)
@@ -955,11 +945,10 @@ class ContractResolver:
         self,
         chain_id: int,
         address: str,
-        block: Optional[int] = None,
+        block: int,
         bytecode: Optional[bytes] = None,
     ) -> Optional[ProxyInfo]:
         """Resolve canonical proxy relationships at one chain state."""
-        block_id = block if block is not None else "latest"
         proxy_address = Web3.to_checksum_address(address)
 
         if bytecode:
@@ -995,7 +984,7 @@ class ContractResolver:
             chain_id,
             proxy_address,
             evidence_slots,
-            block_id,
+            block,
         )
         if safe_candidate:
             storage_values, safe_getter_implementation = await asyncio.gather(
@@ -1004,7 +993,7 @@ class ContractResolver:
                     chain_id,
                     proxy_address,
                     GNOSIS_SAFE_MASTER_COPY_SELECTOR,
-                    block_id,
+                    block,
                 ),
             )
         else:
@@ -1060,7 +1049,7 @@ class ContractResolver:
                 chain_id,
                 beacon_address,
                 BEACON_IMPL_SELECTOR,
-                block_id,
+                block,
             )
             if implementation and await self._is_valid_proxy_target(
                 chain_id,
@@ -1107,13 +1096,13 @@ class ContractResolver:
                     chain_id,
                     proxy_address,
                     BEACON_IMPL_SELECTOR,
-                    block_id,
+                    block,
                 ),
                 self._call_uint256_getter(
                     chain_id,
                     proxy_address,
                     ERC897_PROXY_TYPE_SELECTOR,
-                    block_id,
+                    block,
                 ),
             )
             if (
@@ -1138,7 +1127,7 @@ class ContractResolver:
         chain_id: int,
         proxy_address: str,
         target_address: str,
-        block: Optional[int],
+        block: int,
     ) -> bool:
         if target_address.lower() in {
             ZERO_ADDRESS.lower(),
@@ -1172,13 +1161,13 @@ class ContractResolver:
         chain_id: int,
         address: str,
         selector: str,
-        block_id: int | str,
+        block: int,
     ) -> str | None:
         try:
             result = await self.web3_provider.eth_call(
                 chain_id,
                 {"to": address, "data": selector},
-                block_id,
+                block,
             )
         except ExecutionFailedError:
             return None  # An RPC failure is no evidence, so it propagates.
@@ -1189,14 +1178,14 @@ class ContractResolver:
         chain_id: int,
         address: str,
         selector: str,
-        block_id: int | str,
+        block: int,
     ) -> int | None:
         try:
             result = bytes(
                 await self.web3_provider.eth_call(
                     chain_id,
                     {"to": address, "data": selector},
-                    block_id,
+                    block,
                 )
             )
         except ExecutionFailedError:

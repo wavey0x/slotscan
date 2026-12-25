@@ -594,7 +594,7 @@ class _Resolver(ContractResolver):
     async def _check_is_contract(self, chain_id, address, block):
         return b"\x60\x00"
 
-    async def detect_proxy(self, chain_id, address, block=None, bytecode=None):
+    async def detect_proxy(self, chain_id, address, block, bytecode=None):
         return None
 
     async def _fetch_verification(self, chain_id, address):
@@ -1138,7 +1138,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
             object(),
             Settings(),
             layout_parser=parser,
-        ).resolve(1, ADDRESS)
+        ).resolve(1, ADDRESS, 123)
 
         parser.parse_vyper_with_artifact.assert_not_awaited()
         self.assertEqual(metadata.storage_layout.variables[0].name, "owner")
@@ -1182,7 +1182,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
             side_effect=AssertionError("exact compiler layout must be preferred")
         )
 
-        metadata = await resolver.resolve(1, ADDRESS)
+        metadata = await resolver.resolve(1, ADDRESS, 123)
 
         parser.parse_vyper_with_artifact.assert_awaited_once()
         resolver.namespace_parser.parse_vyper_storage.assert_not_called()
@@ -1218,7 +1218,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
             side_effect=AssertionError("compiler-supported Vyper must fail closed")
         )
 
-        metadata = await resolver.resolve(1, ADDRESS)
+        metadata = await resolver.resolve(1, ADDRESS, 123)
 
         self.assertIsNone(metadata.storage_layout)
         resolver.namespace_parser.parse_vyper_storage.assert_not_called()
@@ -1282,7 +1282,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
         )
         resolver = SourceOnlyResolver(object(), Settings(), layout_parser=parser)
 
-        metadata = await resolver.resolve(1, ADDRESS)
+        metadata = await resolver.resolve(1, ADDRESS, 123)
 
         self.assertTrue(metadata.is_verified)
         self.assertIsNone(metadata.storage_layout)
@@ -1292,7 +1292,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
     async def test_supplied_empty_compiler_layout_is_preserved(self):
         resolver = _Resolver(object(), Settings())
         resolver.namespace_parser.parse_namespaced_storage = lambda sources: None
-        metadata = await resolver.resolve(1, ADDRESS)
+        metadata = await resolver.resolve(1, ADDRESS, 123)
         self.assertIsNotNone(metadata.storage_layout)
         self.assertEqual(metadata.storage_layout.language, "Solidity")
         self.assertEqual(metadata.storage_layout.variables, [])
@@ -1431,7 +1431,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
             object(),
             Settings(),
             layout_parser=parser,
-        ).resolve(1, ADDRESS)
+        ).resolve(1, ADDRESS, 123)
 
         parser.parse_with_artifact.assert_awaited_once()
         parser.compile_exact_namespace_types.assert_awaited_once()
@@ -1472,7 +1472,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
                     language="Vyper",
                 )
 
-        metadata = await VyperResolver(object(), Settings()).resolve(1, ADDRESS)
+        metadata = await VyperResolver(object(), Settings()).resolve(1, ADDRESS, 123)
 
         self.assertEqual(
             [(variable.name, variable.slot) for variable in metadata.storage_layout.variables],

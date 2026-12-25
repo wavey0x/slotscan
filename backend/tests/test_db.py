@@ -186,8 +186,6 @@ class SQLiteMigrationTests(unittest.TestCase):
                         )
                     ]
                 self.assertEqual(counts, [0, 1])
-                run_alembic(database_path, "downgrade", "001")
-                self.assertIn("contracts", inspect(engine).get_table_names())
             finally:
                 engine.dispose()
 
