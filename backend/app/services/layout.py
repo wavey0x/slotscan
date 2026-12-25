@@ -17,7 +17,9 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Optional, TypeVar
 
 import solcx
+import vvm
 from solcx.install import get_executable
+from vvm.install import get_executable as get_vyper_executable
 
 from app.config import Settings
 from app.models.domain import (
@@ -96,6 +98,16 @@ def _flatten_vyper_layout(
             yield path, entry
         else:
             yield from _flatten_vyper_layout(entry, f"{path}.")
+
+
+def compilers_ready(settings: Settings) -> bool:
+    """Whether both languages can be compiled.
+
+    Most contracts resolve without a compiler, so a missing one is easy to miss.
+    """
+    return settings.allow_compiler_install or bool(
+        solcx.get_installed_solc_versions() and vvm.get_installed_vyper_versions()
+    )
 
 
 class LayoutParser:
@@ -1088,9 +1100,6 @@ class LayoutParser:
 
         # Try using vvm first (preferred - handles version management)
         try:
-            import vvm
-            logger.info("vvm imported, checking installed versions...")
-
             # Ensure version is installed
             installed = await asyncio.to_thread(vvm.get_installed_vyper_versions)
             installed_strs = [str(v) for v in installed]
@@ -1113,8 +1122,6 @@ class LayoutParser:
                         timeout=self.settings.compiler_timeout_seconds,
                     )
 
-            from vvm.install import get_executable as get_vyper_executable
-
             logger.info(
                 "Compiling Vyper %s layout for %s using vvm",
                 normalized_version,
@@ -1132,8 +1139,6 @@ class LayoutParser:
             )
             return outputs
 
-        except ImportError as e:
-            logger.warning(f"vvm import failed: {e}, falling back to system vyper")
         except CompilationError:
             raise
         except asyncio.TimeoutError as e:

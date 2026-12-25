@@ -1,5 +1,6 @@
 """FastAPI application entry point."""
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -12,6 +13,7 @@ from app.api.routes import contracts, layout_comparisons, storage, transactions
 from app.config import get_settings
 from app.db import engine
 from app.api.dependencies import get_verification_http_client, get_web3_provider
+from app.services.layout import compilers_ready
 from app.services.tracer.rpc_client import TraceRPCClient
 
 logging.basicConfig(
@@ -82,9 +84,14 @@ def create_api() -> FastAPI:
             logger.warning("RPC readiness check failed: %s", exc)
 
         ready = all(checks.values())
+        # Without compilers the API still serves, but some layouts are missing.
+        checks["compilers"] = await asyncio.to_thread(compilers_ready, settings)
         return JSONResponse(
             status_code=200 if ready else 503,
-            content={"status": "ok" if ready else "degraded", "checks": checks},
+            content={
+                "status": "ok" if all(checks.values()) else "degraded",
+                "checks": checks,
+            },
         )
 
     @app.get("/")

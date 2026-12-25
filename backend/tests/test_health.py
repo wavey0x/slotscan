@@ -6,6 +6,7 @@ import httpx
 
 from app.config import Settings
 from app.main import configure_cors, create_api
+from app.services.layout import compilers_ready
 
 
 class _Connection:
@@ -46,7 +47,7 @@ def _health_endpoint(app):
 
 
 class HealthReadinessTests(unittest.IsolatedAsyncioTestCase):
-    async def _check_health(self, trace_response):
+    async def _check_health(self, trace_response, compilers=True):
         settings = Settings(
             _env_file=None,
             RPC_URL_1="http://rpc.invalid",
@@ -56,6 +57,7 @@ class HealthReadinessTests(unittest.IsolatedAsyncioTestCase):
             patch("app.main.get_settings", return_value=settings),
             patch("app.main.get_web3_provider", return_value=provider),
             patch("app.main.engine", _Engine()),
+            patch("app.main.compilers_ready", return_value=compilers),
         ):
             response = await _health_endpoint(create_api())()
         return response.status_code, json.loads(response.body)
@@ -79,6 +81,7 @@ class HealthReadinessTests(unittest.IsolatedAsyncioTestCase):
                 "database": True,
                 "rpc": True,
                 "native_trace": False,
+                "compilers": True,
             },
         )
 
@@ -123,8 +126,45 @@ class HealthReadinessTests(unittest.IsolatedAsyncioTestCase):
                 "database": True,
                 "rpc": True,
                 "native_trace": True,
+                "compilers": True,
             },
         )
+
+    async def test_missing_compilers_are_reported_without_failing_readiness(self):
+        status, payload = await self._check_health(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "error": {"code": -32000, "message": "transaction not found"},
+            },
+            compilers=False,
+        )
+
+        self.assertEqual((status, payload["status"]), (200, "degraded"))
+        self.assertFalse(payload["checks"]["compilers"])
+
+
+class CompilersReadyTests(unittest.TestCase):
+    def test_both_languages_need_an_installed_compiler(self):
+        for solc, vyper, allow_install, ready in (
+            (["0.8.30"], ["0.4.3"], False, True),
+            ([], ["0.4.3"], False, False),
+            (["0.8.30"], [], False, False),
+            ([], [], True, True),
+        ):
+            settings = Settings(_env_file=None, ALLOW_COMPILER_INSTALL=allow_install)
+            with (
+                self.subTest(solc=solc, vyper=vyper, allow_install=allow_install),
+                patch(
+                    "app.services.layout.solcx.get_installed_solc_versions",
+                    return_value=solc,
+                ),
+                patch(
+                    "app.services.layout.vvm.get_installed_vyper_versions",
+                    return_value=vyper,
+                ),
+            ):
+                self.assertEqual(compilers_ready(settings), ready)
 
 
 if __name__ == "__main__":
