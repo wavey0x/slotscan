@@ -58,6 +58,18 @@ through structs and arrays, so nesting needs no special cases. It returns one
   Incompatible changes invalidate those reproducible caches instead of adding
   payload versions, dual readers, or retained legacy tables.
 
+## Upstream requests
+
+- `Web3Provider` keeps one connection pool per chain. Provider failures become
+  typed errors without the endpoint URL, and `app/api/errors.py` maps them to
+  status codes: a missing transaction or contract is 404, a failed upstream
+  request is 502.
+- Contracts in a transaction are resolved by a small worker pool that shares one
+  bytecode read per contract and block.
+- A typed storage query names the block hash its page was read at. The layouts
+  behind recent pages stay in memory, so a query costs one storage read. A
+  failed read drops the entry, because the block may have been reorganized.
+
 ## Development compatibility policy
 
 SlotScan is pre-launch. Refactors use hard cutovers for application-owned APIs,

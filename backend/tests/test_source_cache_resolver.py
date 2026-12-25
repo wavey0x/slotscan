@@ -24,7 +24,7 @@ from app.services.resolver import (
     GNOSIS_SAFE_MASTER_COPY_SELECTOR,
     ContractResolver,
 )
-from app.services.storage_view import StorageViewService
+from app.services.storage_view import RecentLayouts, StorageViewService
 from app.services.transaction_history import TransactionHistoryService
 from app.services.verification import VerificationService
 
@@ -636,6 +636,7 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             resolver=base_resolver,
             settings=Settings(),
             decoder=TypeDecoder(),
+            recent_layouts=RecentLayouts(),
         )
 
         storage_resolver = storage_view._attempt_resolver(provider)

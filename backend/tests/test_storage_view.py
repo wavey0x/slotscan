@@ -14,7 +14,7 @@ from app.models.domain import (
 from app.models.api import StorageViewResponse
 from app.services.compiled_layout import compile_layout
 from app.services.decoder import TypeDecoder
-from app.services.storage_view import StorageContext, StorageViewService
+from app.services.storage_view import RecentLayouts, StorageContext, StorageViewService
 from app.services.web3_provider import BlockRef, StorageAttempt
 
 
@@ -168,6 +168,7 @@ def _service(context):
         resolver=object(),
         settings=Settings(),
         decoder=TypeDecoder(),
+        recent_layouts=RecentLayouts(),
     )
     service.prepare = AsyncMock(return_value=context)
     return service
@@ -185,6 +186,7 @@ class StorageViewTests(unittest.IsolatedAsyncioTestCase):
             resolver=object(),
             settings=Settings(),
             decoder=TypeDecoder(),
+            recent_layouts=RecentLayouts(),
         )
         metadata = ContractMetadata(
             chain_id=1,

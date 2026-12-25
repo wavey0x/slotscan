@@ -18,7 +18,7 @@ from app.services.layout_compatibility.compare import LayoutComparator
 from app.services.layout_compatibility.normalize import LayoutNormalizer
 from app.services.layout_compatibility.service import LayoutComparisonService
 from app.services.resolver import ContractResolver
-from app.services.storage_view import StorageViewService
+from app.services.storage_view import RecentLayouts, StorageViewService
 from app.services.tracer import TransactionAnalysisService
 from app.services.tracer.tracer import TraceSingleFlight
 from app.services.transaction_history import TransactionHistoryService
@@ -128,17 +128,24 @@ async def get_contract_resolver(
     )
 
 
+@lru_cache()
+def get_recent_layouts() -> RecentLayouts:
+    return RecentLayouts()
+
+
 async def get_storage_view_service(
     web3_provider: Web3Provider = Depends(get_web3_provider),
     resolver: ContractResolver = Depends(get_contract_resolver),
     settings: Settings = Depends(get_settings),
     decoder: TypeDecoder = Depends(get_decoder),
+    recent_layouts: RecentLayouts = Depends(get_recent_layouts),
 ) -> StorageViewService:
     return StorageViewService(
         web3_provider=web3_provider,
         resolver=resolver,
         settings=settings,
         decoder=decoder,
+        recent_layouts=recent_layouts,
     )
 
 
