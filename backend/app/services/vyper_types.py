@@ -16,6 +16,8 @@ from app.utils.vyper import LEGACY_HASHED_STORAGE, VyperStoragePolicy
 
 _IDENTIFIER = re.compile(r"[A-Za-z_]\w*\Z")
 _MODULE_PREFIX = re.compile(r"\A(?:[A-Za-z_]\w*\.)+")
+# Vyper 0.4 names an imported interface by its path in the compile directory.
+_INTERFACE_FILE = re.compile(r"(?:interface\s+)?(?:[^\s\[\],]*/)?(\w+)\.vyi?\b")
 # Vyper 0.4.0 prints flags as ``flag Role('ADMIN','MINTER')``.
 _KIND_PREFIX = re.compile(r"\A(?:flag|enum|interface|struct)\s+([A-Za-z_][\w.]*)(?:\(.*\))?\Z")
 _CONSTANT = re.compile(
@@ -98,6 +100,11 @@ def _split_subscript(type_name: str) -> tuple[str, str] | None:
         if depth == 0:
             return type_name[:position].strip(), type_name[position + 1 : -1].strip()
     raise ValueError(f"Malformed Vyper type: {type_name!r}")
+
+
+def name_interfaces(type_name: str) -> str:
+    """Replace the file path of each imported interface with its name."""
+    return _INTERFACE_FILE.sub(r"\1", type_name)
 
 
 class VyperTypeBuilder:
