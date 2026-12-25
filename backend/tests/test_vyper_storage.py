@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import AsyncMock, patch
 
 from web3 import Web3
 
@@ -17,6 +18,7 @@ from app.utils.vyper import parse_vyper_version
 
 # Reads were recorded by overriding one slot and calling the public getter, on
 # deployed contracts where ``address`` is set and on compiled samples elsewhere.
+# ``layout`` is that compiler's own layout output.
 READS = Path(__file__).parent / "fixtures" / "vyper_storage_reads.json"
 
 
@@ -28,8 +30,25 @@ def _slots(layout):
     return {variable.name: variable.slot for variable in layout.variables}
 
 
-class VyperBytecodeTests(unittest.TestCase):
+class VyperBytecodeTests(unittest.IsolatedAsyncioTestCase):
     cases = json.loads(READS.read_text())
+
+    def _assert_reads(self, layout, case):
+        for read in case["reads"]:
+            preimages = [bytes.fromhex(item[2:]) for item in read["preimages"]]
+            resolver = SlotResolver(
+                layout,
+                PreimageIndex(
+                    {
+                        int.from_bytes(Web3.keccak(item), "big"): item
+                        for item in preimages
+                    }
+                ),
+            )
+            with self.subTest(version=case["version"], path=read["path"]):
+                word = resolver.resolve(int(read["slot"], 16))
+                self.assertIsNotNone(word)
+                self.assertEqual(word.path, read["path"])
 
     def test_every_supported_version_has_recorded_reads(self):
         recorded = {
@@ -39,22 +58,26 @@ class VyperBytecodeTests(unittest.TestCase):
 
     def test_source_layout_matches_the_slots_getters_read(self):
         for case in self.cases:
-            layout = _infer(case["source"], case["version"])
-            for read in case["reads"]:
-                preimages = [bytes.fromhex(item[2:]) for item in read["preimages"]]
-                resolver = SlotResolver(
-                    layout,
-                    PreimageIndex(
-                        {
-                            int.from_bytes(Web3.keccak(item), "big"): item
-                            for item in preimages
-                        }
-                    ),
+            if "layout" not in case:
+                self._assert_reads(_infer(case["source"], case["version"]), case)
+
+    async def test_compiled_layout_matches_the_slots_getters_read(self):
+        # Vyper 0.3.2 reserves one slot too few for a dynamic array, so only the
+        # compiler knows where the variables after it are.
+        for case in self.cases:
+            if "layout" not in case:
+                continue
+            parser = LayoutParser()
+            with patch.object(
+                parser,
+                "_compile_vyper_with_layout",
+                AsyncMock(return_value=(case["layout"], "0x")),
+            ):
+                layout = await parser.parse_vyper(
+                    "P", {"P.vy": case["source"]}, case["version"]
                 )
-                with self.subTest(version=case["version"], path=read["path"]):
-                    word = resolver.resolve(int(read["slot"], 16))
-                    self.assertIsNotNone(word)
-                    self.assertEqual(word.path, read["path"])
+            self._assert_reads(layout, case)
+            compile_layout(layout)
 
 
 class VyperSourceTests(unittest.TestCase):

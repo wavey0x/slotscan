@@ -124,7 +124,7 @@ class CompiledLayoutTests(unittest.TestCase):
     def test_unknown_rule_evidence_is_an_unsupported_compiled_layout(self):
         unsupported = _layout(
             language="Vyper",
-            compiler_version="0.3.8",
+            compiler_version="0.3.5",
             storage_scheme="vyper_sequential",
         )
 

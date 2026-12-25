@@ -689,6 +689,144 @@
   ]
  },
  {
+  "version": "0.2.16",
+  "address": null,
+  "source": "# @version 0.2.16\nstruct Point:\n    x: uint256\n    y: address\ntotal: public(uint256)\nbalances: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ngrid: public(uint256[3])\npoints: public(HashMap[address, Point])\nlabel: public(String[40])\ntail: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef poke():\n    self.total = 1\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "location": "storage",
+    "slot": 0
+   },
+   "total": {
+    "type": "uint256",
+    "location": "storage",
+    "slot": 1
+   },
+   "balances": {
+    "type": "HashMap[address, uint256][address, uint256]",
+    "location": "storage",
+    "slot": 2
+   },
+   "allowance": {
+    "type": "HashMap[address, HashMap[address, uint256][address, uint256]][address, HashMap[address, uint256][address, uint256]]",
+    "location": "storage",
+    "slot": 3
+   },
+   "grid": {
+    "type": "uint256[3]",
+    "location": "storage",
+    "slot": 4
+   },
+   "points": {
+    "type": "HashMap[address, Point][address, Point]",
+    "location": "storage",
+    "slot": 7
+   },
+   "label": {
+    "type": "String[40]",
+    "location": "storage",
+    "slot": 8
+   },
+   "tail": {
+    "type": "uint256",
+    "location": "storage",
+    "slot": 12
+   }
+  },
+  "reads": [
+   {
+    "path": "total",
+    "slot": "0x1",
+    "preimages": []
+   },
+   {
+    "path": "grid[1]",
+    "slot": "0x5",
+    "preimages": []
+   },
+   {
+    "path": "tail",
+    "slot": "0xc",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.2.16",
+  "address": null,
+  "source": "# @version 0.2.16\nstruct Reward:\n    token: address\n    rate: uint256\nowner: public(address)\nhistory: public(uint256[100000000000000000000000000000])\nflag: public(bool)\nrewards: public(HashMap[address, Reward])\nsmall: public(int128[4])\ncount: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef a():\n    self.count = 1\n\n@external\n@nonreentrant(\"lock\")\ndef b():\n    self.count = 2\n\n@external\n@nonreentrant(\"other\")\ndef c():\n    self.count = 3\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "location": "storage",
+    "slot": 1
+   },
+   "nonreentrant.other": {
+    "type": "nonreentrant lock",
+    "location": "storage",
+    "slot": 2
+   },
+   "owner": {
+    "type": "address",
+    "location": "storage",
+    "slot": 3
+   },
+   "history": {
+    "type": "uint256[100000000000000000000000000000]",
+    "location": "storage",
+    "slot": 4
+   },
+   "flag": {
+    "type": "bool",
+    "location": "storage",
+    "slot": 99999999999999991433150857220
+   },
+   "rewards": {
+    "type": "HashMap[address, Reward][address, Reward]",
+    "location": "storage",
+    "slot": 99999999999999991433150857221
+   },
+   "small": {
+    "type": "int128[4]",
+    "location": "storage",
+    "slot": 99999999999999991433150857222
+   },
+   "count": {
+    "type": "uint256",
+    "location": "storage",
+    "slot": 99999999999999991433150857226
+   }
+  },
+  "reads": [
+   {
+    "path": "owner",
+    "slot": "0x3",
+    "preimages": []
+   },
+   {
+    "path": "history[1]",
+    "slot": "0x5",
+    "preimages": []
+   },
+   {
+    "path": "flag",
+    "slot": "0x1431e0fae6d72100000000004",
+    "preimages": []
+   },
+   {
+    "path": "small[1]",
+    "slot": "0x1431e0fae6d72100000000007",
+    "preimages": []
+   },
+   {
+    "path": "count",
+    "slot": "0x1431e0fae6d7210000000000a",
+    "preimages": []
+   }
+  ]
+ },
+ {
   "version": "0.3.0",
   "address": "0xEd4064f376cB8d68F770FB1Ff088a3d0F3FF5c4d",
   "source": "from vyper.interfaces import ERC20\ninterface Curve:\nname: public(String[64])\nsymbol: public(String[32])\nbalanceOf: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ntotalSupply: public(uint256)\nminter: public(address)\n",
@@ -842,6 +980,195 @@
   ]
  },
  {
+  "version": "0.3.2",
+  "address": null,
+  "source": "# @version 0.3.2\nstruct Point:\n    x: uint256\n    y: address\ntotal: public(uint256)\nbalances: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ngrid: public(uint256[3])\nitems: public(DynArray[uint256, 5])\npoints: public(HashMap[address, Point])\nlabel: public(String[40])\nper: public(HashMap[address, DynArray[uint256, 5]])\ntail: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef poke():\n    self.total = 1\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "location": "storage",
+    "slot": 0
+   },
+   "total": {
+    "type": "uint256",
+    "location": "storage",
+    "slot": 1
+   },
+   "balances": {
+    "type": "HashMap[address, uint256]",
+    "location": "storage",
+    "slot": 2
+   },
+   "allowance": {
+    "type": "HashMap[address, HashMap[address, uint256]]",
+    "location": "storage",
+    "slot": 3
+   },
+   "grid": {
+    "type": "uint256[3]",
+    "location": "storage",
+    "slot": 4
+   },
+   "items": {
+    "type": "DynArray[uint256, 5]",
+    "location": "storage",
+    "slot": 7
+   },
+   "points": {
+    "type": "HashMap[address, Point]",
+    "location": "storage",
+    "slot": 12
+   },
+   "label": {
+    "type": "String[40]",
+    "location": "storage",
+    "slot": 13
+   },
+   "per": {
+    "type": "HashMap[address, DynArray[uint256, 5]]",
+    "location": "storage",
+    "slot": 16
+   },
+   "tail": {
+    "type": "uint256",
+    "location": "storage",
+    "slot": 17
+   }
+  },
+  "reads": [
+   {
+    "path": "total",
+    "slot": "0x1",
+    "preimages": []
+   },
+   {
+    "path": "balances[0x2222222222222222222222222222222222222222]",
+    "slot": "0x9f246bf678fa6690b84bc84ff352c297f0a43c8b9d76c6912a8b86db6d6531a8",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000020000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0xadc939244da619f5ee7508c18e125cee4b2c33e7c2537acf6695bd3def024c2f",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000030000000000000000000000002222222222222222222222222222222222222222",
+     "0x0c8adbd96072ab6f4251c7144308b07d9d656a7e1a9adf511d5bd4cd9e51c8050000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "grid[1]",
+    "slot": "0x5",
+    "preimages": []
+   },
+   {
+    "path": "items[1]",
+    "slot": "0x9",
+    "preimages": []
+   },
+   {
+    "path": "points[0x2222222222222222222222222222222222222222].x",
+    "slot": "0x902168743f3900a13e7530a1f9191eddcd016fa49b55672a87804493ea09c180",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "per[0x2222222222222222222222222222222222222222][1]",
+    "slot": "0xc2df2fa2152e5e32907059de5cde051977f4d927f496c0bd7058bc7eb2ebdf1c",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000100000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "tail",
+    "slot": "0x11",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.3.2",
+  "address": null,
+  "source": "# @version 0.3.2\nstruct Reward:\n    token: address\n    rate: uint256\nowner: public(address)\nhistory: public(uint256[100000000000000000000000000000])\nflag: public(bool)\nrewards: public(HashMap[address, Reward])\nsmall: public(int128[4])\ncount: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef a():\n    self.count = 1\n\n@external\n@nonreentrant(\"lock\")\ndef b():\n    self.count = 2\n\n@external\n@nonreentrant(\"other\")\ndef c():\n    self.count = 3\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "location": "storage",
+    "slot": 0
+   },
+   "nonreentrant.other": {
+    "type": "nonreentrant lock",
+    "location": "storage",
+    "slot": 1
+   },
+   "owner": {
+    "type": "address",
+    "location": "storage",
+    "slot": 2
+   },
+   "history": {
+    "type": "uint256[100000000000000000000000000000]",
+    "location": "storage",
+    "slot": 3
+   },
+   "flag": {
+    "type": "bool",
+    "location": "storage",
+    "slot": 99999999999999991433150857219
+   },
+   "rewards": {
+    "type": "HashMap[address, Reward]",
+    "location": "storage",
+    "slot": 99999999999999991433150857220
+   },
+   "small": {
+    "type": "int128[4]",
+    "location": "storage",
+    "slot": 99999999999999991433150857221
+   },
+   "count": {
+    "type": "uint256",
+    "location": "storage",
+    "slot": 99999999999999991433150857225
+   }
+  },
+  "reads": [
+   {
+    "path": "owner",
+    "slot": "0x2",
+    "preimages": []
+   },
+   {
+    "path": "history[1]",
+    "slot": "0x4",
+    "preimages": []
+   },
+   {
+    "path": "flag",
+    "slot": "0x1431e0fae6d72100000000003",
+    "preimages": []
+   },
+   {
+    "path": "rewards[0x2222222222222222222222222222222222222222].token",
+    "slot": "0x8edc104774c174c055a05ef269921a28d205a418add2304f69175db314c2f571",
+    "preimages": [
+     "0x0000000000000000000000000000000000000001431e0fae6d721000000000040000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "small[1]",
+    "slot": "0x1431e0fae6d72100000000006",
+    "preimages": []
+   },
+   {
+    "path": "count",
+    "slot": "0x1431e0fae6d72100000000009",
+    "preimages": []
+   }
+  ]
+ },
+ {
   "version": "0.3.3",
   "address": "0xfA6ebB3a62Dde486f87661D238B53BF6557d386A",
   "source": "API_VERSION: constant(String[28]) = \"0.4.5\"\nfrom vyper.interfaces import ERC20\ninterface DetailedERC20:\ninterface Strategy:\nname: public(String[64])\nsymbol: public(String[32])\ndecimals: public(uint256)\nbalanceOf: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ntotalSupply: public(uint256)\ntoken: public(ERC20)\ngovernance: public(address)\nmanagement: public(address)\nguardian: public(address)\npendingGovernance: address\nstruct StrategyParams:\n    performanceFee: uint256\n    activation: uint256\n    debtRatio: uint256\n    minDebtPerHarvest: uint256\n    maxDebtPerHarvest: uint256\n    lastReport: uint256\n    totalDebt: uint256\n    totalGain: uint256\n    totalLoss: uint256\nstrategies: public(HashMap[address, StrategyParams])\nMAXIMUM_STRATEGIES: constant(uint256) = 20\nDEGRADATION_COEFFICIENT: constant(uint256) = 10 ** 18\nwithdrawalQueue: public(address[MAXIMUM_STRATEGIES])\nemergencyShutdown: public(bool)\ndepositLimit: public(uint256)\ndebtRatio: public(uint256)\ntotalIdle: public(uint256)\ntotalDebt: public(uint256)\nlastReport: public(uint256)\nactivation: public(uint256)\nlockedProfit: public(uint256)\nlockedProfitDegradation: public(uint256)\nrewards: public(address)\nmanagementFee: public(uint256)\nperformanceFee: public(uint256)\nMAX_BPS: constant(uint256) = 10_000\nSECS_PER_YEAR: constant(uint256) = 31_556_952\nnonces: public(HashMap[address, uint256])\n@nonreentrant(\"withdraw\")\n@nonreentrant(\"withdraw\")\n",
@@ -973,6 +1300,348 @@
   ]
  },
  {
+  "version": "0.3.4",
+  "address": null,
+  "source": "# @version 0.3.4\nstruct Point:\n    x: uint256\n    y: address\ntotal: public(uint256)\nbalances: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ngrid: public(uint256[3])\nitems: DynArray[uint256, 5]\npoints: public(HashMap[address, Point])\nlabel: public(String[40])\nper: HashMap[address, DynArray[uint256, 5]]\ntail: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef poke():\n    self.total = 1\n\n@view\n@external\ndef get_items(i: uint256) -> uint256:\n    return self.items[i]\n\n@view\n@external\ndef get_per(who: address, i: uint256) -> uint256:\n    return self.per[who][i]\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "slot": 0
+   },
+   "total": {
+    "type": "uint256",
+    "slot": 1
+   },
+   "balances": {
+    "type": "HashMap[address, uint256]",
+    "slot": 2
+   },
+   "allowance": {
+    "type": "HashMap[address, HashMap[address, uint256]]",
+    "slot": 3
+   },
+   "grid": {
+    "type": "uint256[3]",
+    "slot": 4
+   },
+   "items": {
+    "type": "DynArray[uint256, 5]",
+    "slot": 7
+   },
+   "points": {
+    "type": "HashMap[address, Point]",
+    "slot": 13
+   },
+   "label": {
+    "type": "String[40]",
+    "slot": 14
+   },
+   "per": {
+    "type": "HashMap[address, DynArray[uint256, 5]]",
+    "slot": 17
+   },
+   "tail": {
+    "type": "uint256",
+    "slot": 18
+   }
+  },
+  "reads": [
+   {
+    "path": "total",
+    "slot": "0x1",
+    "preimages": []
+   },
+   {
+    "path": "balances[0x2222222222222222222222222222222222222222]",
+    "slot": "0x9f246bf678fa6690b84bc84ff352c297f0a43c8b9d76c6912a8b86db6d6531a8",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000020000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0xadc939244da619f5ee7508c18e125cee4b2c33e7c2537acf6695bd3def024c2f",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000030000000000000000000000002222222222222222222222222222222222222222",
+     "0x0c8adbd96072ab6f4251c7144308b07d9d656a7e1a9adf511d5bd4cd9e51c8050000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "grid[1]",
+    "slot": "0x5",
+    "preimages": []
+   },
+   {
+    "path": "items[1]",
+    "slot": "0x9",
+    "preimages": []
+   },
+   {
+    "path": "points[0x2222222222222222222222222222222222222222].x",
+    "slot": "0xbf2a0d4a57e6b3eba408c818c4debc0a1198f68c48477d5a45abc440f6d05b5d",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000d0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "per[0x2222222222222222222222222222222222222222][1]",
+    "slot": "0xead3d7697acdea00a4d4589d4689edff8bd562a08332fd81490c4303730d338f",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000110000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "tail",
+    "slot": "0x12",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.3.4",
+  "address": null,
+  "source": "# @version 0.3.4\nstruct Reward:\n    token: address\n    rate: uint256\nowner: public(address)\nhistory: public(uint256[100000000000000000000000000000])\nflag: public(bool)\nrewards: public(HashMap[address, Reward])\nsmall: public(int128[4])\ncount: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef a():\n    self.count = 1\n\n@external\n@nonreentrant(\"lock\")\ndef b():\n    self.count = 2\n\n@external\n@nonreentrant(\"other\")\ndef c():\n    self.count = 3\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "slot": 0
+   },
+   "nonreentrant.other": {
+    "type": "nonreentrant lock",
+    "slot": 1
+   },
+   "owner": {
+    "type": "address",
+    "slot": 2
+   },
+   "history": {
+    "type": "uint256[100000000000000000000000000000]",
+    "slot": 3
+   },
+   "flag": {
+    "type": "bool",
+    "slot": 99999999999999991433150857219
+   },
+   "rewards": {
+    "type": "HashMap[address, Reward]",
+    "slot": 99999999999999991433150857220
+   },
+   "small": {
+    "type": "int128[4]",
+    "slot": 99999999999999991433150857221
+   },
+   "count": {
+    "type": "uint256",
+    "slot": 99999999999999991433150857225
+   }
+  },
+  "reads": [
+   {
+    "path": "owner",
+    "slot": "0x2",
+    "preimages": []
+   },
+   {
+    "path": "history[1]",
+    "slot": "0x4",
+    "preimages": []
+   },
+   {
+    "path": "flag",
+    "slot": "0x1431e0fae6d72100000000003",
+    "preimages": []
+   },
+   {
+    "path": "rewards[0x2222222222222222222222222222222222222222].token",
+    "slot": "0x8edc104774c174c055a05ef269921a28d205a418add2304f69175db314c2f571",
+    "preimages": [
+     "0x0000000000000000000000000000000000000001431e0fae6d721000000000040000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "small[1]",
+    "slot": "0x1431e0fae6d72100000000006",
+    "preimages": []
+   },
+   {
+    "path": "count",
+    "slot": "0x1431e0fae6d72100000000009",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.3.6",
+  "address": null,
+  "source": "# @version 0.3.6\nstruct Point:\n    x: uint256\n    y: address\ntotal: public(uint256)\nbalances: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ngrid: public(uint256[3])\nitems: public(DynArray[uint256, 5])\npoints: public(HashMap[address, Point])\nlabel: public(String[40])\nper: public(HashMap[address, DynArray[uint256, 5]])\ntail: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef poke():\n    self.total = 1\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "slot": 0
+   },
+   "total": {
+    "type": "uint256",
+    "slot": 1
+   },
+   "balances": {
+    "type": "HashMap[address, uint256]",
+    "slot": 2
+   },
+   "allowance": {
+    "type": "HashMap[address, HashMap[address, uint256]]",
+    "slot": 3
+   },
+   "grid": {
+    "type": "uint256[3]",
+    "slot": 4
+   },
+   "items": {
+    "type": "DynArray[uint256, 5]",
+    "slot": 7
+   },
+   "points": {
+    "type": "HashMap[address, Point]",
+    "slot": 13
+   },
+   "label": {
+    "type": "String[40]",
+    "slot": 14
+   },
+   "per": {
+    "type": "HashMap[address, DynArray[uint256, 5]]",
+    "slot": 17
+   },
+   "tail": {
+    "type": "uint256",
+    "slot": 18
+   }
+  },
+  "reads": [
+   {
+    "path": "total",
+    "slot": "0x1",
+    "preimages": []
+   },
+   {
+    "path": "balances[0x2222222222222222222222222222222222222222]",
+    "slot": "0x9f246bf678fa6690b84bc84ff352c297f0a43c8b9d76c6912a8b86db6d6531a8",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000020000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0xadc939244da619f5ee7508c18e125cee4b2c33e7c2537acf6695bd3def024c2f",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000030000000000000000000000002222222222222222222222222222222222222222",
+     "0x0c8adbd96072ab6f4251c7144308b07d9d656a7e1a9adf511d5bd4cd9e51c8050000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "grid[1]",
+    "slot": "0x5",
+    "preimages": []
+   },
+   {
+    "path": "items[1]",
+    "slot": "0x9",
+    "preimages": []
+   },
+   {
+    "path": "points[0x2222222222222222222222222222222222222222].x",
+    "slot": "0xbf2a0d4a57e6b3eba408c818c4debc0a1198f68c48477d5a45abc440f6d05b5d",
+    "preimages": [
+     "0x000000000000000000000000000000000000000000000000000000000000000d0000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "per[0x2222222222222222222222222222222222222222][1]",
+    "slot": "0xead3d7697acdea00a4d4589d4689edff8bd562a08332fd81490c4303730d338f",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000110000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "tail",
+    "slot": "0x12",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.3.6",
+  "address": null,
+  "source": "# @version 0.3.6\nstruct Reward:\n    token: address\n    rate: uint256\nowner: public(address)\nhistory: public(uint256[100000000000000000000000000000])\nflag: public(bool)\nrewards: public(HashMap[address, Reward])\nsmall: public(int128[4])\ncount: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef a():\n    self.count = 1\n\n@external\n@nonreentrant(\"lock\")\ndef b():\n    self.count = 2\n\n@external\n@nonreentrant(\"other\")\ndef c():\n    self.count = 3\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "slot": 0
+   },
+   "nonreentrant.other": {
+    "type": "nonreentrant lock",
+    "slot": 1
+   },
+   "owner": {
+    "type": "address",
+    "slot": 2
+   },
+   "history": {
+    "type": "uint256[100000000000000000000000000000]",
+    "slot": 3
+   },
+   "flag": {
+    "type": "bool",
+    "slot": 99999999999999991433150857219
+   },
+   "rewards": {
+    "type": "HashMap[address, Reward]",
+    "slot": 99999999999999991433150857220
+   },
+   "small": {
+    "type": "int128[4]",
+    "slot": 99999999999999991433150857221
+   },
+   "count": {
+    "type": "uint256",
+    "slot": 99999999999999991433150857225
+   }
+  },
+  "reads": [
+   {
+    "path": "owner",
+    "slot": "0x2",
+    "preimages": []
+   },
+   {
+    "path": "history[1]",
+    "slot": "0x4",
+    "preimages": []
+   },
+   {
+    "path": "flag",
+    "slot": "0x1431e0fae6d72100000000003",
+    "preimages": []
+   },
+   {
+    "path": "rewards[0x2222222222222222222222222222222222222222].token",
+    "slot": "0x8edc104774c174c055a05ef269921a28d205a418add2304f69175db314c2f571",
+    "preimages": [
+     "0x0000000000000000000000000000000000000001431e0fae6d721000000000040000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "small[1]",
+    "slot": "0x1431e0fae6d72100000000006",
+    "preimages": []
+   },
+   {
+    "path": "count",
+    "slot": "0x1431e0fae6d72100000000009",
+    "preimages": []
+   }
+  ]
+ },
+ {
   "version": "0.3.7",
   "address": "0x67fe41A94e779CcFa22cff02cc2957DC9C0e4286",
   "source": "from vyper.interfaces import ERC20\ninterface Factory:\ninterface ERC1271:\nN_COINS: constant(uint256) = 2\nN_COINS_128: constant(int128) = 2\nPRECISION: constant(uint256) = 10 ** 18\nADMIN_ACTIONS_DEADLINE_DT: constant(uint256) = 86400 * 3\nFEE_DENOMINATOR: constant(uint256) = 10 ** 10\nADMIN_FEE: constant(uint256) = 5000000000\nA_PRECISION: constant(uint256) = 100\nMAX_FEE: constant(uint256) = 5 * 10 ** 9\nMAX_A: constant(uint256) = 10 ** 6\nMAX_A_CHANGE: constant(uint256) = 10\nMIN_RAMP_TIME: constant(uint256) = 86400\nERC1271_MAGIC_VAL: constant(bytes32) = 0x1626ba7e00000000000000000000000000000000000000000000000000000000\nVERSION: constant(String[8]) = \"v6.0.1\"\nfactory: public(address)\ncoins: public(address[N_COINS])\nbalances: public(uint256[N_COINS])\nfee: public(uint256)\nfuture_fee: public(uint256)\nadmin_action_deadline: public(uint256)\ninitial_A: public(uint256)\nfuture_A: public(uint256)\ninitial_A_time: public(uint256)\nfuture_A_time: public(uint256)\nrate_multipliers: uint256[N_COINS]\nname: public(String[64])\nsymbol: public(String[32])\nbalanceOf: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ntotalSupply: public(uint256)\nDOMAIN_SEPARATOR: public(bytes32)\nnonces: public(HashMap[address, uint256])\nlast_prices_packed: uint256\nma_exp_time: public(uint256)\nma_last_time: public(uint256)\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n@nonreentrant('lock')\n",
@@ -1067,6 +1736,163 @@
    {
     "path": "ma_last_time",
     "slot": "0x1b",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.3.8",
+  "address": null,
+  "source": "# @version 0.3.8\nstruct Point:\n    x: uint256\n    y: address\ntotal: public(uint256)\nbalances: public(HashMap[address, uint256])\nallowance: public(HashMap[address, HashMap[address, uint256]])\ngrid: public(uint256[3])\nitems: public(DynArray[uint256, 5])\npoints: public(HashMap[address, Point])\nlabel: public(String[40])\nper: public(HashMap[address, DynArray[uint256, 5]])\ntail: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef poke():\n    self.total = 1\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "slot": 0
+   },
+   "total": {
+    "type": "uint256",
+    "slot": 1
+   },
+   "balances": {
+    "type": "HashMap[address, uint256]",
+    "slot": 2
+   },
+   "allowance": {
+    "type": "HashMap[address, HashMap[address, uint256]]",
+    "slot": 3
+   },
+   "grid": {
+    "type": "uint256[3]",
+    "slot": 4
+   },
+   "items": {
+    "type": "DynArray[uint256, 5]",
+    "slot": 7
+   },
+   "points": {
+    "type": "HashMap[address, Point declaration object]",
+    "slot": 13
+   },
+   "label": {
+    "type": "String[40]",
+    "slot": 14
+   },
+   "per": {
+    "type": "HashMap[address, DynArray[uint256, 5]]",
+    "slot": 17
+   },
+   "tail": {
+    "type": "uint256",
+    "slot": 18
+   }
+  },
+  "reads": [
+   {
+    "path": "total",
+    "slot": "0x1",
+    "preimages": []
+   },
+   {
+    "path": "balances[0x2222222222222222222222222222222222222222]",
+    "slot": "0x9f246bf678fa6690b84bc84ff352c297f0a43c8b9d76c6912a8b86db6d6531a8",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000020000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "allowance[0x2222222222222222222222222222222222222222][0x2222222222222222222222222222222222222222]",
+    "slot": "0xadc939244da619f5ee7508c18e125cee4b2c33e7c2537acf6695bd3def024c2f",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000030000000000000000000000002222222222222222222222222222222222222222",
+     "0x0c8adbd96072ab6f4251c7144308b07d9d656a7e1a9adf511d5bd4cd9e51c8050000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "grid[1]",
+    "slot": "0x5",
+    "preimages": []
+   },
+   {
+    "path": "items[1]",
+    "slot": "0x9",
+    "preimages": []
+   },
+   {
+    "path": "per[0x2222222222222222222222222222222222222222][1]",
+    "slot": "0xead3d7697acdea00a4d4589d4689edff8bd562a08332fd81490c4303730d338f",
+    "preimages": [
+     "0x00000000000000000000000000000000000000000000000000000000000000110000000000000000000000002222222222222222222222222222222222222222"
+    ]
+   },
+   {
+    "path": "tail",
+    "slot": "0x12",
+    "preimages": []
+   }
+  ]
+ },
+ {
+  "version": "0.3.8",
+  "address": null,
+  "source": "# @version 0.3.8\nstruct Reward:\n    token: address\n    rate: uint256\nowner: public(address)\nhistory: public(uint256[100000000000000000000000000000])\nflag: public(bool)\nrewards: public(HashMap[address, Reward])\nsmall: public(int128[4])\ncount: public(uint256)\n\n@external\n@nonreentrant(\"lock\")\ndef a():\n    self.count = 1\n\n@external\n@nonreentrant(\"lock\")\ndef b():\n    self.count = 2\n\n@external\n@nonreentrant(\"other\")\ndef c():\n    self.count = 3\n",
+  "layout": {
+   "nonreentrant.lock": {
+    "type": "nonreentrant lock",
+    "slot": 0
+   },
+   "nonreentrant.other": {
+    "type": "nonreentrant lock",
+    "slot": 1
+   },
+   "owner": {
+    "type": "address",
+    "slot": 2
+   },
+   "history": {
+    "type": "uint256[100000000000000000000000000000]",
+    "slot": 3
+   },
+   "flag": {
+    "type": "bool",
+    "slot": 100000000000000000000000000003
+   },
+   "rewards": {
+    "type": "HashMap[address, Reward declaration object]",
+    "slot": 100000000000000000000000000004
+   },
+   "small": {
+    "type": "int128[4]",
+    "slot": 100000000000000000000000000005
+   },
+   "count": {
+    "type": "uint256",
+    "slot": 100000000000000000000000000009
+   }
+  },
+  "reads": [
+   {
+    "path": "owner",
+    "slot": "0x2",
+    "preimages": []
+   },
+   {
+    "path": "history[1]",
+    "slot": "0x4",
+    "preimages": []
+   },
+   {
+    "path": "flag",
+    "slot": "0x1431e0fae6d7217caa0000003",
+    "preimages": []
+   },
+   {
+    "path": "small[1]",
+    "slot": "0x1431e0fae6d7217caa0000006",
+    "preimages": []
+   },
+   {
+    "path": "count",
+    "slot": "0x1431e0fae6d7217caa0000009",
     "preimages": []
    }
   ]
