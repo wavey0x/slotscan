@@ -110,6 +110,32 @@ def compilers_ready(settings: Settings) -> bool:
     )
 
 
+def _vyper_compile_settings(
+    settings: dict | None,
+    compiler_version: str,
+) -> dict[str, object]:
+    """Keep the verified settings that decide imports or storage slots.
+
+    Vyper 0.4 moves the reentrancy lock out of storage from Cancun on, so the
+    wrong EVM version shifts every variable by one slot.
+    """
+    settings = settings or {}
+    kept: dict[str, object] = {}
+    evm_version = str(settings.get("evmVersion") or "").strip().lower()
+    if re.fullmatch(r"[a-z]+", evm_version) and evm_version != "default":
+        kept["evmVersion"] = evm_version
+    search_paths = settings.get("search_paths")
+    version = parse_vyper_version(compiler_version)
+    if (
+        version is not None
+        and version >= (0, 4, 0)
+        and isinstance(search_paths, list)
+        and search_paths != ["."]
+    ):
+        kept["search_paths"] = [str(path) for path in search_paths]
+    return kept
+
+
 class LayoutParser:
     """Parses Solidity source into storage layout."""
 
@@ -895,6 +921,7 @@ class LayoutParser:
         sources: dict[str, str],
         compiler_version: str,
         entry_source: Optional[str] = None,
+        compiler_settings: dict | None = None,
         compiler_artifact_repo: CompilerArtifactRepository | None = None,
     ) -> StorageLayout:
         """
@@ -913,6 +940,7 @@ class LayoutParser:
             sources,
             compiler_version,
             entry_source=entry_source,
+            compiler_settings=compiler_settings,
             compiler_artifact_repo=compiler_artifact_repo,
         )
         return layout
@@ -923,6 +951,7 @@ class LayoutParser:
         sources: dict[str, str],
         compiler_version: str,
         entry_source: Optional[str] = None,
+        compiler_settings: dict | None = None,
         compiler_artifact_repo: CompilerArtifactRepository | None = None,
     ) -> tuple[StorageLayout, RawCompilerArtifact]:
         vy_files = {k: v for k, v in sources.items() if k.endswith(".vy")}
@@ -942,6 +971,9 @@ class LayoutParser:
             raise CompilationError(
                 f"Ambiguous Vyper entry source: {filenames}"
             )
+        compile_settings = _vyper_compile_settings(
+            compiler_settings, compiler_version
+        )
         standard_input = {
             "language": "Vyper",
             "sources": {
@@ -949,6 +981,7 @@ class LayoutParser:
                 for filename, content in sources.items()
             },
             "settings": {
+                **compile_settings,
                 "compilationTarget": main_file,
                 "outputSelection": ["layout", "bytecode_runtime"],
             },
@@ -1042,6 +1075,7 @@ class LayoutParser:
                 sources=sources,
                 entry_source=main_file,
                 version=compiler_version,
+                compile_settings=compile_settings,
             )
             return self._make_artifact(
                 language="Vyper",
@@ -1072,6 +1106,7 @@ class LayoutParser:
         sources: dict[str, str],
         entry_source: str,
         version: str,
+        compile_settings: dict[str, object],
     ) -> tuple[dict, str]:
         """
         Compile Vyper source and get storage layout.
@@ -1132,6 +1167,7 @@ class LayoutParser:
                     str(get_vyper_executable(normalized_version)),
                     sources,
                     entry_source,
+                    compile_settings,
                 )
             logger.info(
                 "Vyper compilation returned %s layout variables",
@@ -1187,6 +1223,7 @@ class LayoutParser:
                 executable,
                 sources,
                 entry_source,
+                compile_settings,
             )
 
     async def _run_vyper_outputs(
@@ -1194,6 +1231,7 @@ class LayoutParser:
         executable: str,
         sources: dict[str, str],
         entry_source: str,
+        compile_settings: dict[str, object],
     ) -> tuple[dict, str]:
         with tempfile.TemporaryDirectory() as tmpdir:
             source_root = Path(tmpdir)
@@ -1203,6 +1241,7 @@ class LayoutParser:
                     source_path.parent.mkdir(parents=True, exist_ok=True)
                     source_path.write_text(content, encoding="utf-8")
                 source_path = self._vyper_source_path(source_root, entry_source)
+                options = self._vyper_options(source_root, compile_settings)
             except OSError as exc:
                 raise CompilationError(
                     "Failed to stage Vyper source tree"
@@ -1210,8 +1249,7 @@ class LayoutParser:
             memory_limit = self.settings.compiler_memory_limit_mb * 1024 * 1024
             process = await asyncio.create_subprocess_exec(
                 executable,
-                "-p",
-                str(source_root),
+                *options,
                 "-f",
                 "layout,bytecode_runtime",
                 str(source_path),
@@ -1315,6 +1353,30 @@ class LayoutParser:
         if not resolved.is_relative_to(source_root):
             raise CompilationError(f"Invalid Vyper source path: {filename!r}")
         return resolved
+
+    @classmethod
+    def _vyper_options(
+        cls,
+        source_root: Path,
+        compile_settings: dict[str, object],
+    ) -> list[str]:
+        # Vyper gives the last search path precedence, as the verified list does.
+        roots = [source_root]
+        for name in compile_settings.get("search_paths", []):
+            try:
+                path = (
+                    source_root
+                    if name == "."
+                    else cls._vyper_source_path(source_root, name)
+                )
+            except CompilationError:
+                continue  # A folder outside the verified sources holds none of them.
+            if path.is_dir():
+                roots = [root for root in roots if root != path] + [path]
+        options = [option for root in roots for option in ("-p", str(root))]
+        if evm_version := compile_settings.get("evmVersion"):
+            options += ["--evm-version", str(evm_version)]
+        return options
 
     @staticmethod
     async def _wait_for_compiler_output(

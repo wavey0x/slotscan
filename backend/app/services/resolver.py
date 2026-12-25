@@ -407,6 +407,7 @@ class ContractResolver:
                                 and len(verification.compilation_target) == 1
                                 else None
                             ),
+                            compiler_settings=verification.compiler_settings,
                             compiler_artifact_repo=self.compiler_artifact_repo,
                         )
                     )
@@ -650,6 +651,7 @@ class ContractResolver:
                         sources=verification.sources,
                         compiler_version=verification.compiler_version,
                         entry_source=entry_source,
+                        compiler_settings=verification.compiler_settings,
                         compiler_artifact_repo=self.compiler_artifact_repo,
                     )
                 )

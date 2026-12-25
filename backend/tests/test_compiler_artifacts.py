@@ -1,5 +1,6 @@
 import asyncio
 import json
+import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -479,10 +480,69 @@ class VyperTargetTests(unittest.IsolatedAsyncioTestCase):
                 "/usr/bin/vyper",
                 sources,
                 "src/Vault.vy",
+                {},
             )
 
         self.assertEqual(layout["balanceOf"]["slot"], 7)
         self.assertEqual(runtime, "0x5f5ffd")
+
+    async def test_vyper_compiles_with_the_verified_settings(self):
+        parser = LayoutParser()
+        parser._compile_vyper_with_layout = AsyncMock(
+            return_value=({"a": {"type": "uint256", "slot": 0, "n_slots": 1}}, "0x")
+        )
+        paths = ["venv/lib", "venv", "."]
+        fingerprints = set()
+        for version, settings, expected in (
+            ("0.4.2", None, {}),
+            ("0.4.2", {"evmVersion": "default", "search_paths": ["."]}, {}),
+            ("0.4.2", {"evmVersion": "shanghai"}, {"evmVersion": "shanghai"}),
+            ("0.4.2", {"search_paths": paths}, {"search_paths": paths}),
+            # Older compilers take a single import root.
+            ("0.3.10", {"search_paths": paths}, {}),
+        ):
+            with self.subTest(version=version, settings=settings):
+                _, artifact = await parser.parse_vyper_with_artifact(
+                    "A",
+                    {"A.vy": "a: uint256\n"},
+                    version,
+                    compiler_settings=settings,
+                )
+                fingerprints.add(artifact.fingerprint)
+                self.assertEqual(
+                    parser._compile_vyper_with_layout.await_args.kwargs[
+                        "compile_settings"
+                    ],
+                    expected,
+                )
+        # The first two compile alike, so they share one stored result.
+        self.assertEqual(len(fingerprints), 4)
+
+    def test_vyper_options_stay_inside_the_verified_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "venv/lib").mkdir(parents=True)
+            for settings, expected in (
+                ({}, ["-p", str(root)]),
+                (
+                    {
+                        "evmVersion": "shanghai",
+                        "search_paths": ["venv/lib", "../up", "/etc", "none", "."],
+                    },
+                    [
+                        "-p",
+                        str(root / "venv/lib"),
+                        "-p",
+                        str(root),
+                        "--evm-version",
+                        "shanghai",
+                    ],
+                ),
+            ):
+                with self.subTest(settings=settings):
+                    self.assertEqual(
+                        LayoutParser._vyper_options(root, settings), expected
+                    )
 
     async def test_vyper_runner_rejects_source_path_escape(self):
         parser = LayoutParser()
@@ -492,6 +552,7 @@ class VyperTargetTests(unittest.IsolatedAsyncioTestCase):
                 "/usr/bin/vyper",
                 {"../Vault.vy": "value: uint256\n"},
                 "../Vault.vy",
+                {},
             )
 
     async def test_vyper_04_compiler_layout_is_not_replaced_by_source_inference(self):
