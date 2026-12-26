@@ -8,6 +8,7 @@ transactions touch is worked out once per process instead of once per block.
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Hashable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 import hashlib
@@ -36,6 +37,8 @@ class ResolvedCode:
     layout_source_address: str | None = None
     # A failed compile may succeed next time, so its fallback is not kept.
     is_final: bool = True
+    # The compile is still running, so the answer will improve by itself.
+    is_pending: bool = False
 
 
 @dataclass(frozen=True)
@@ -95,9 +98,9 @@ class ResolvedCodeCache:
     def size_bytes(self) -> int:
         return self._size_bytes
 
-    def hold(self, identity: CodeIdentity) -> AbstractAsyncContextManager[None]:
+    def hold(self, key: Hashable) -> AbstractAsyncContextManager[None]:
         """Keep two requests from working out the same code side by side."""
-        return self._locks.hold(identity)
+        return self._locks.hold(key)
 
     def get(self, identity: CodeIdentity) -> ResolvedCode | None:
         return self._get(("code", identity))

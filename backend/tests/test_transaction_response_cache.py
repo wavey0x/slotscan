@@ -251,6 +251,8 @@ class TransactionResponseCacheTests(unittest.IsolatedAsyncioTestCase):
             contract(layout_available=False),
             contract(resolution_status="timed_out"),
             contract(errors=["layout failed"]),
+            contract(layout_pending=True),
+            no_source_contract(layout_pending=True),
         ):
             candidate = complete.model_copy(
                 update={"contracts": [unsafe_contract]},

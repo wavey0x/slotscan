@@ -54,6 +54,12 @@ class CompilationError(SlotScanError):
     pass
 
 
+class CompilationPendingError(CompilationError):
+    """Raised when a compile is still running after the caller's wait."""
+
+    pass
+
+
 class UnsupportedCompilerVersionError(SlotScanError):
     """Raised when compiler version doesn't support storage layout output."""
 

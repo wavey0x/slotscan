@@ -287,6 +287,7 @@ class _CountingHistoryService(TransactionHistoryService):
             name="ResolvedContract",
             is_verified=True,
             is_proxy=False,
+            layout_pending=getattr(self, "layout_pending", False),
         )
 
 
@@ -1420,6 +1421,35 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
         self.assertEqual(service.resolution_calls, [(ADDRESS_B, True)])
         self.assertEqual(result.contracts[0].resolution_status, "resolved")
 
+    async def test_a_running_compile_marks_the_contract_as_pending(self):
+        for pending in (False, True):
+            with self.subTest(pending=pending):
+                tracer = TransactionAnalysisService(
+                    _NoopProvider(),
+                    Settings(MAX_SSTORE_OPS=100),
+                    TypeDecoder(),
+                    trace_cache_repo=_CachedArtifactRepository(artifact()),
+                )
+                service = _CountingHistoryService(
+                    tracer=tracer,
+                    web3_provider=_NoopProvider(),
+                    settings=Settings(),
+                    layout_parser=None,
+                    verification_service=object(),
+                )
+                service.resolution_calls = []
+                service.attempts = {}
+                service.fail_first = False
+                service.layout_pending = pending
+
+                result = await service.analyze(
+                    1,
+                    artifact().tx_hash,
+                    storage_addresses=(ADDRESS_B,),
+                )
+
+                self.assertEqual(result.contracts[0].layout_pending, pending)
+
     async def test_transient_owner_resolution_is_retried_once(self):
         tracer = TransactionAnalysisService(
             _NoopProvider(),
@@ -1451,7 +1481,7 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
         self.assertEqual(result.contracts[0].resolution_status, "resolved")
         self.assertEqual(result.contracts[0].errors, ())
 
-    async def test_repeated_timeout_is_reported_separately_from_source_miss(self):
+    async def test_timeout_is_not_retried_and_differs_from_a_source_miss(self):
         tracer = TransactionAnalysisService(
             _NoopProvider(),
             Settings(MAX_SSTORE_OPS=100),
@@ -1476,10 +1506,7 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
             storage_addresses=(ADDRESS_B,),
         )
 
-        self.assertEqual(
-            service.resolution_calls,
-            [(ADDRESS_B, True), (ADDRESS_B, True)],
-        )
+        self.assertEqual(service.resolution_calls, [(ADDRESS_B, True)])
         self.assertEqual(result.contracts[0].resolution_status, "timed_out")
         self.assertEqual(
             result.contracts[0].errors,

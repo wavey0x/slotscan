@@ -116,6 +116,10 @@ class Settings(BaseSettings):
     max_installed_compilers: int = Field(default=64, alias="MAX_INSTALLED_COMPILERS")
     max_parallel_compilations: int = Field(default=2, alias="MAX_PARALLEL_COMPILATIONS")
     compiler_timeout_seconds: int = Field(default=120, alias="COMPILER_TIMEOUT_SECONDS")
+    # How long a transaction waits before showing names inferred from source.
+    # Keep it below CONTRACT_RESOLUTION_TIMEOUT_SECONDS.
+    compile_wait_seconds: float = Field(default=4, alias="COMPILE_WAIT_SECONDS")
+    max_pending_compilations: int = Field(default=32, alias="MAX_PENDING_COMPILATIONS")
     compiler_memory_limit_mb: int = Field(default=1536, alias="COMPILER_MEMORY_LIMIT_MB")
     max_compilation_input_bytes: int = Field(
         default=5 * 1024 * 1024,

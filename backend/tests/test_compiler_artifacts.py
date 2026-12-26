@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from app.config import Settings
-from app.models.errors import CompilationError
+from app.models.errors import CompilationError, CompilationPendingError
 from app.services.namespace_storage import (
     ERC7201_HARNESS_CONTRACT,
     ERC7201_HARNESS_SOURCE,
@@ -69,7 +69,7 @@ class _MemoryArtifactRepository:
     async def get(self, fingerprint):
         return self.rows.get(fingerprint)
 
-    async def save(self, artifact):
+    async def save_detached(self, artifact):
         self.rows[artifact.fingerprint] = artifact
         self.save_count += 1
 
@@ -205,7 +205,7 @@ class CompilerArtifactCacheTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(parser._compile_with_layout.await_count, 1)
         self.assertEqual(repo.save_count, 1)
-        self.assertEqual(len(parser._artifact_locks), 0)
+        self.assertEqual(parser._compilations, {})
         self.assertEqual(
             [layout.to_dict() for layout, _artifact in results],
             [cached_layout.to_dict()] * 3,
@@ -266,7 +266,7 @@ class CompilerArtifactCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parser._compile_with_layout.await_count, 2)
         self.assertEqual(repo.rows, {})
         self.assertEqual(repo.save_count, 0)
-        self.assertEqual(len(parser._artifact_locks), 0)
+        self.assertEqual(parser._compilations, {})
 
     async def test_vyper_entry_source_is_part_of_cache_identity(self):
         parser = LayoutParser()
@@ -375,6 +375,121 @@ class CompilerArtifactCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(repo.save_count, 1)
 
 
+class SlowCompilationTests(unittest.IsolatedAsyncioTestCase):
+    """A compile that outlasts its request keeps running and is stored."""
+
+    sources = {"C.sol": "contract C { uint256 value; }"}
+
+    def setUp(self):
+        self.repo = _MemoryArtifactRepository()
+        self.finish = asyncio.Event()
+        self.stopped = False
+
+    def _parser(self, **settings):
+        parser = LayoutParser(Settings(**settings))
+
+        async def compile_slowly(*, sources, **_kwargs):
+            try:
+                await self.finish.wait()
+            except asyncio.CancelledError:
+                self.stopped = True
+                raise
+            return (
+                _solidity_output(),
+                parser.build_solidity_standard_input(sources, None),
+            )
+
+        parser._compile_with_layout = AsyncMock(side_effect=compile_slowly)
+        return parser
+
+    def _parse(self, parser, wait=None, sources=None):
+        return parser.parse_with_artifact(
+            "C",
+            sources or self.sources,
+            "0.8.30",
+            compiler_artifact_repo=self.repo,
+            compile_wait_seconds=wait,
+        )
+
+    async def test_a_compile_outlives_the_requests_that_gave_up_on_it(self):
+        parser = self._parser()
+
+        with self.assertRaises(CompilationPendingError):
+            await self._parse(parser, wait=0.01)
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(self._parse(parser), timeout=0.01)
+        self.assertFalse(self.stopped)
+
+        waiting = asyncio.create_task(self._parse(parser))
+        await asyncio.sleep(0)
+        self.finish.set()
+        layout, _ = await waiting
+        stored, _ = await self._parse(parser, wait=0)
+
+        self.assertEqual(layout.variables[0].name, "value")
+        self.assertEqual(stored.to_dict(), layout.to_dict())
+        self.assertEqual(parser._compile_with_layout.await_count, 1)
+        self.assertEqual(self.repo.save_count, 1)
+        self.assertEqual(parser._compilations, {})
+
+    async def test_the_wait_counts_from_the_start_of_the_compile(self):
+        parser = self._parser()
+        loop = asyncio.get_running_loop()
+        with self.assertRaises(CompilationPendingError):
+            await self._parse(parser, wait=0.05)
+
+        started = loop.time()
+        with self.assertRaises(CompilationPendingError):
+            await self._parse(parser, wait=0.05)
+
+        self.assertLess(loop.time() - started, 0.04)
+        await parser.close()
+
+    async def test_waiters_do_not_wait_for_the_save(self):
+        parser = self._parser()
+        saving = asyncio.Event()
+
+        async def save_detached(_artifact):
+            await saving.wait()
+            raise RuntimeError("database is locked")
+
+        self.repo.save_detached = save_detached
+        self.finish.set()
+
+        layout, _ = await self._parse(parser)
+
+        self.assertEqual(layout.variables[0].name, "value")
+        self.assertEqual(len(parser._compilations), 1)
+        saving.set()
+        with self.assertLogs("app.services.layout", "WARNING"):
+            await asyncio.gather(
+                *(running.task for running in parser._compilations.values())
+            )
+        self.assertEqual(parser._compilations, {})
+
+    async def test_pending_compiles_are_limited(self):
+        parser = self._parser(MAX_PENDING_COMPILATIONS=1)
+        with self.assertRaises(CompilationPendingError):
+            await self._parse(parser, wait=0)
+
+        with self.assertRaisesRegex(CompilationPendingError, "Too many"):
+            await self._parse(parser, sources={"C.sol": "contract C {}"})
+
+        self.assertEqual(len(parser._compilations), 1)
+        await parser.close()
+
+    async def test_shutdown_stops_running_compiles(self):
+        parser = self._parser()
+        with self.assertRaises(CompilationPendingError):
+            await self._parse(parser, wait=0.01)
+
+        await parser.close()
+
+        self.assertTrue(self.stopped)
+        self.assertEqual(parser._compilations, {})
+        self.assertEqual(self.repo.rows, {})
+
+
 class VyperTargetTests(unittest.IsolatedAsyncioTestCase):
     async def test_vyper_target_requires_an_exact_or_unique_entry_source(self):
         parser = LayoutParser()
@@ -397,7 +512,7 @@ class VyperTargetTests(unittest.IsolatedAsyncioTestCase):
                 entry_source="Missing.vy",
             )
 
-    async def test_vyper_artifact_retains_layout_and_runtime_from_one_compile(self):
+    async def test_vyper_generates_runtime_code_only_when_it_is_compared(self):
         parser = LayoutParser()
         parser._compile_vyper_with_layout = AsyncMock(
             return_value=(
@@ -411,31 +526,38 @@ class VyperTargetTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-        layout, artifact = await parser.parse_vyper_with_artifact(
-            "Vault",
-            {
-                "Vault.vy": (
-                    "# @version 0.3.10\nvalue: public(uint256)\n"
+        fingerprints = set()
+        for include_runtime, outputs, runtime in (
+            (False, ["layout"], None),
+            (True, ["layout", "bytecode_runtime"], "0x5f5ffd"),
+        ):
+            with self.subTest(include_runtime=include_runtime):
+                layout, artifact = await parser.parse_vyper_with_artifact(
+                    "Vault",
+                    {
+                        "Vault.vy": (
+                            "# @version 0.3.10\nvalue: public(uint256)\n"
+                        )
+                    },
+                    "0.3.10",
+                    entry_source="Vault.vy",
+                    include_runtime=include_runtime,
                 )
-            },
-            "0.3.10",
-            entry_source="Vault.vy",
-        )
 
-        self.assertEqual(layout.variables[0].name, "value")
-        self.assertEqual(layout.variables[0].slot, 0)
-        self.assertEqual(
-            artifact.compiler_output["bytecodeRuntime"],
-            "0x5f5ffd",
-        )
-        self.assertEqual(
-            artifact.standard_input["settings"]["outputSelection"],
-            ["layout", "bytecode_runtime"],
-        )
+                self.assertEqual(layout.variables[0].name, "value")
+                self.assertEqual(layout.variables[0].slot, 0)
+                self.assertEqual(
+                    artifact.compiler_output.get("bytecodeRuntime"), runtime
+                )
+                self.assertEqual(
+                    artifact.standard_input["settings"]["outputSelection"], outputs
+                )
+                fingerprints.add(artifact.fingerprint)
+        self.assertEqual(len(fingerprints), 2)
 
     async def test_vyper_runner_stages_complete_source_tree(self):
         parser = LayoutParser()
-        stdout = (
+        layout_line = (
             json.dumps(
                 {
                     "storage_layout": {
@@ -447,9 +569,8 @@ class VyperTargetTests(unittest.IsolatedAsyncioTestCase):
                     }
                 }
             ).encode()
-            + b"\n0x5f5ffd\n"
+            + b"\n"
         )
-        process = _FakeProcess(stdout)
         sources = {
             "src/Vault.vy": "from . import token\ninitializes: token\n",
             "src/token.vy": "balanceOf: HashMap[address, uint256]\n",
@@ -468,21 +589,30 @@ class VyperTargetTests(unittest.IsolatedAsyncioTestCase):
                 (root / "src/IERC20.vyi").read_text(encoding="utf-8"),
                 sources["src/IERC20.vyi"],
             )
-            return process
-
-        with patch(
-            "app.services.layout.asyncio.create_subprocess_exec",
-            new=AsyncMock(side_effect=create_process),
-        ):
-            layout, runtime = await parser._run_vyper_outputs(
-                "/usr/bin/vyper",
-                sources,
-                "src/Vault.vy",
-                {},
+            outputs = args[args.index("-f") + 1]
+            return _FakeProcess(
+                layout_line
+                + (b"0x5f5ffd\n" if outputs == "layout,bytecode_runtime" else b"")
             )
 
-        self.assertEqual(layout["balanceOf"]["slot"], 7)
-        self.assertEqual(runtime, "0x5f5ffd")
+        for include_runtime, expected in ((False, None), (True, "0x5f5ffd")):
+            with (
+                self.subTest(include_runtime=include_runtime),
+                patch(
+                    "app.services.layout.asyncio.create_subprocess_exec",
+                    new=AsyncMock(side_effect=create_process),
+                ),
+            ):
+                layout, runtime = await parser._run_vyper_outputs(
+                    "/usr/bin/vyper",
+                    sources,
+                    "src/Vault.vy",
+                    {},
+                    include_runtime,
+                )
+
+                self.assertEqual(layout["balanceOf"]["slot"], 7)
+                self.assertEqual(runtime, expected)
 
     async def test_vyper_compiles_with_the_verified_settings(self):
         parser = LayoutParser()
@@ -551,6 +681,7 @@ class VyperTargetTests(unittest.IsolatedAsyncioTestCase):
                 {"../Vault.vy": "value: uint256\n"},
                 "../Vault.vy",
                 {},
+                False,
             )
 
     async def test_vyper_04_compiler_layout_is_not_replaced_by_source_inference(self):

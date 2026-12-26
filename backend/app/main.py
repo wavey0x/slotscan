@@ -12,7 +12,11 @@ from sqlalchemy import text
 from app.api.routes import contracts, layout_comparisons, storage, transactions
 from app.config import get_settings
 from app.db import engine
-from app.api.dependencies import get_verification_http_client, get_web3_provider
+from app.api.dependencies import (
+    get_layout_parser,
+    get_verification_http_client,
+    get_web3_provider,
+)
 from app.services.layout import compilers_ready
 from app.services.tracer.rpc_client import TraceRPCClient
 
@@ -37,6 +41,7 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Shutting down SlotScan API...")
+    await get_layout_parser().close()
     await get_web3_provider().close()
     await get_verification_http_client().aclose()
     await engine.dispose()

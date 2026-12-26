@@ -436,6 +436,8 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             entry_source="Equivalent.vy",
             compiler_settings=verification.compiler_settings,
             compiler_artifact_repo=None,
+            include_runtime=True,
+            compile_wait_seconds=None,
         )
 
     async def test_vyper_duplicate_rejects_runtime_mismatch(self):

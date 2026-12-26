@@ -191,6 +191,7 @@ async def _build_transaction_storage_history(
                 last_write_step=max(steps) if steps else None,
                 layout_available=bool(projection.layouts_by_code_address),
                 resolution_status=projection.resolution_status,
+                layout_pending=projection.layout_pending,
                 resolution=ContractResolutionResponse(
                     resolved=resolved,
                     total=len(slots),
@@ -298,6 +299,7 @@ def _response_cache_policy(
         not response.is_complete
         or response.trace_unavailable
         or response.degraded_reason is not None
+        or any(contract.layout_pending for contract in response.contracts)
     ):
         return False, None
 

@@ -11,7 +11,7 @@ import resource
 import shutil
 import tempfile
 from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Optional, TypeVar
 
@@ -27,13 +27,17 @@ from app.models.domain import (
     StorageType,
     StorageVariable,
 )
-from app.models.errors import CompilationError, LayoutNotFoundError, UnsupportedCompilerVersionError
+from app.models.errors import (
+    CompilationError,
+    CompilationPendingError,
+    LayoutNotFoundError,
+    UnsupportedCompilerVersionError,
+)
 from app.services.namespace_storage import (
     ERC7201_HARNESS_CONTRACT,
     ERC7201_HARNESS_SOURCE,
 )
 from app.services.vyper_types import VyperTypeBuilder, name_interfaces
-from app.utils.keyed_locks import KeyedLocks
 from app.utils.vyper import (
     SEQUENTIAL_STORAGE,
     parse_vyper_version,
@@ -54,6 +58,15 @@ logger = logging.getLogger(__name__)
 
 class _CompilerOutputTooLarge(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class _Compilation:
+    """A running compile, shared by every request that needs its result."""
+
+    started_at: float
+    result: asyncio.Future[RawCompilerArtifact]
+    task: asyncio.Task[None]
 
 
 _ArtifactValue = TypeVar("_ArtifactValue")
@@ -130,6 +143,11 @@ def _vyper_compile_settings(
     return kept
 
 
+def _vyper_outputs(include_runtime: bool) -> list[str]:
+    """Name the compiler outputs in the order Vyper prints them."""
+    return ["layout", "bytecode_runtime"] if include_runtime else ["layout"]
+
+
 class LayoutParser:
     """Parses Solidity source into storage layout."""
 
@@ -138,7 +156,79 @@ class LayoutParser:
         self._compilation_semaphore = asyncio.Semaphore(
             self.settings.max_parallel_compilations
         )
-        self._artifact_locks = KeyedLocks()
+        self._compilations: dict[str, _Compilation] = {}
+
+    async def close(self) -> None:
+        """Stop the running compilers at shutdown."""
+        tasks = [compilation.task for compilation in self._compilations.values()]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._compilations.clear()
+
+    def _start_compilation(
+        self,
+        fingerprint: str,
+        compile_artifact: Callable[[], Awaitable[RawCompilerArtifact]],
+        save_artifact: Callable[[RawCompilerArtifact], Awaitable[None]],
+    ) -> _Compilation:
+        """Compile in a task of its own, so a slow result is kept.
+
+        A compile tied to a request is lost when that request gives up, and the
+        next one starts it from the beginning.
+        """
+        if len(self._compilations) >= self.settings.max_pending_compilations:
+            raise CompilationPendingError("Too many compilations are pending")
+        loop = asyncio.get_running_loop()
+        result: asyncio.Future[RawCompilerArtifact] = loop.create_future()
+
+        async def run() -> None:
+            try:
+                try:
+                    artifact = await compile_artifact()
+                except asyncio.CancelledError:
+                    result.cancel()
+                    raise
+                except Exception as exc:
+                    logger.info("Compilation %s failed: %s", fingerprint, exc)
+                    result.set_exception(exc)
+                    result.exception()  # Every waiter may have left.
+                    return
+                # Release the waiters first. The save needs a database
+                # connection, and they may be holding all of them.
+                result.set_result(artifact)
+                try:
+                    await save_artifact(artifact)
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to save compiler artifact %s: %s", fingerprint, exc
+                    )
+            finally:
+                self._compilations.pop(fingerprint, None)
+
+        compilation = _Compilation(loop.time(), result, asyncio.create_task(run()))
+        self._compilations[fingerprint] = compilation
+        return compilation
+
+    @staticmethod
+    async def _wait_for_compilation(
+        compilation: _Compilation,
+        wait_seconds: float | None,
+    ) -> RawCompilerArtifact:
+        """Wait for a compile, counting ``wait_seconds`` from its start.
+
+        A later request therefore does not wait again for a compile that is
+        already known to be slow.
+        """
+        timeout = None
+        if wait_seconds is not None:
+            elapsed = asyncio.get_running_loop().time() - compilation.started_at
+            timeout = max(0.0, wait_seconds - elapsed)
+        # Unlike wait_for, this leaves the compile running on timeout or cancel.
+        done, _ = await asyncio.wait({compilation.result}, timeout=timeout)
+        if not done:
+            raise CompilationPendingError("Compilation is still running")
+        return compilation.result.result()
 
     async def _load_or_compile_artifact(
         self,
@@ -152,8 +242,13 @@ class LayoutParser:
         compiler_artifact_repo: CompilerArtifactRepository | None,
         load: Callable[[RawCompilerArtifact], _ArtifactValue],
         compile_artifact: Callable[[], Awaitable[RawCompilerArtifact]],
+        compile_wait_seconds: float | None,
     ) -> tuple[_ArtifactValue, RawCompilerArtifact]:
-        """Load exact raw compiler output or compile it once for this process."""
+        """Load exact raw compiler output or compile it once for this process.
+
+        Raises ``CompilationPendingError`` when the compile outlasts
+        ``compile_wait_seconds``. It keeps running and its result is stored.
+        """
 
         def load_if_valid(
             artifact: RawCompilerArtifact,
@@ -195,28 +290,36 @@ class LayoutParser:
             cached = await compiler_artifact_repo.get(fingerprint)
             return load_if_valid(cached) if cached is not None else None
 
-        cached = await read_cached()
-        if cached is not None:
-            return cached
+        async def compile_valid_artifact() -> RawCompilerArtifact:
+            artifact = await compile_artifact()
+            if load_if_valid(artifact) is None:
+                raise CompilationError("Compiler produced an invalid artifact")
+            return artifact
 
         if compiler_artifact_repo is None:
-            artifact = await compile_artifact()
-            loaded = load_if_valid(artifact)
-            if loaded is None:
-                raise CompilationError("Compiler produced an invalid artifact")
-            return loaded
-
-        async with self._artifact_locks.hold(fingerprint):
-            cached = await read_cached()
-            if cached is not None:
-                return cached
-
-            artifact = await compile_artifact()
-            loaded = load_if_valid(artifact)
-            if loaded is None:
-                raise CompilationError("Compiler produced an invalid artifact")
-            await compiler_artifact_repo.save(artifact)
-            return loaded
+            artifact = await compile_valid_artifact()
+        else:
+            # A compile stays registered until it is saved, so a miss in both
+            # places means that nobody has compiled this input.
+            compilation = self._compilations.get(fingerprint)
+            if compilation is None:
+                cached = await read_cached()
+                if cached is not None:
+                    return cached
+                compilation = self._compilations.get(
+                    fingerprint
+                ) or self._start_compilation(
+                    fingerprint,
+                    compile_valid_artifact,
+                    compiler_artifact_repo.save_detached,
+                )
+            artifact = await self._wait_for_compilation(
+                compilation, compile_wait_seconds
+            )
+        loaded = load_if_valid(artifact)
+        if loaded is None:
+            raise CompilationError("Compiler produced an invalid artifact")
+        return loaded
 
     async def parse(
         self,
@@ -262,6 +365,7 @@ class LayoutParser:
         contract_fqname: Optional[str] = None,
         compiler_artifact_repo: CompilerArtifactRepository | None = None,
         include_runtime: bool = False,
+        compile_wait_seconds: float | None = None,
     ) -> tuple[StorageLayout, RawCompilerArtifact]:
         standard_input = self.build_solidity_standard_input(
             sources,
@@ -317,6 +421,7 @@ class LayoutParser:
             compiler_artifact_repo=compiler_artifact_repo,
             load=load,
             compile_artifact=compile_artifact,
+            compile_wait_seconds=compile_wait_seconds,
         )
 
     async def compile_exact_namespace_types(
@@ -327,6 +432,7 @@ class LayoutParser:
         compiler_settings: Optional[dict],
         harness_source: str,
         compiler_artifact_repo: CompilerArtifactRepository | None = None,
+        compile_wait_seconds: float | None = None,
     ) -> tuple[dict[str, StorageType], dict]:
         """Compile a synthetic harness to obtain compiler-derived namespace types."""
         if ERC7201_HARNESS_SOURCE in sources:
@@ -398,6 +504,7 @@ class LayoutParser:
                 compiler_artifact_repo=compiler_artifact_repo,
                 load=load,
                 compile_artifact=compile_artifact,
+                compile_wait_seconds=compile_wait_seconds,
             )
         )
         return namespace_types, compiler_output
@@ -955,7 +1062,14 @@ class LayoutParser:
         entry_source: Optional[str] = None,
         compiler_settings: dict | None = None,
         compiler_artifact_repo: CompilerArtifactRepository | None = None,
+        include_runtime: bool = False,
+        compile_wait_seconds: float | None = None,
     ) -> tuple[StorageLayout, RawCompilerArtifact]:
+        """Compile Vyper sources, with runtime code only when it is compared.
+
+        A layout needs only analysis. Generating code can take a large contract
+        most of a minute.
+        """
         vy_files = {k: v for k, v in sources.items() if k.endswith(".vy")}
         if not vy_files:
             raise CompilationError("No .vy files found in sources")
@@ -985,7 +1099,7 @@ class LayoutParser:
             "settings": {
                 **compile_settings,
                 "compilationTarget": main_file,
-                "outputSelection": ["layout", "bytecode_runtime"],
+                "outputSelection": _vyper_outputs(include_runtime),
             },
         }
         pipeline = "vvm-layout"
@@ -999,9 +1113,8 @@ class LayoutParser:
         def load(artifact: RawCompilerArtifact) -> StorageLayout:
             raw_layout = artifact.compiler_output.get("storageLayout")
             runtime_bytecode = artifact.compiler_output.get("bytecodeRuntime")
-            if not isinstance(raw_layout, dict) or not isinstance(
-                runtime_bytecode,
-                str,
+            if not isinstance(raw_layout, dict) or (
+                include_runtime and not isinstance(runtime_bytecode, str)
             ):
                 raise CompilationError("Vyper compiler artifact is malformed")
 
@@ -1078,6 +1191,7 @@ class LayoutParser:
                 entry_source=main_file,
                 version=compiler_version,
                 compile_settings=compile_settings,
+                include_runtime=include_runtime,
             )
             return self._make_artifact(
                 language="Vyper",
@@ -1086,7 +1200,11 @@ class LayoutParser:
                 standard_input=standard_input,
                 compiler_output={
                     "storageLayout": raw_layout,
-                    "bytecodeRuntime": runtime_bytecode,
+                    **(
+                        {"bytecodeRuntime": runtime_bytecode}
+                        if include_runtime
+                        else {}
+                    ),
                 },
                 sources=sources,
             )
@@ -1101,6 +1219,7 @@ class LayoutParser:
             compiler_artifact_repo=compiler_artifact_repo,
             load=load,
             compile_artifact=compile_artifact,
+            compile_wait_seconds=compile_wait_seconds,
         )
 
     async def _compile_vyper_with_layout(
@@ -1109,7 +1228,8 @@ class LayoutParser:
         entry_source: str,
         version: str,
         compile_settings: dict[str, object],
-    ) -> tuple[dict, str]:
+        include_runtime: bool,
+    ) -> tuple[dict, str | None]:
         """
         Compile Vyper source and get storage layout.
 
@@ -1170,6 +1290,7 @@ class LayoutParser:
                     sources,
                     entry_source,
                     compile_settings,
+                    include_runtime,
                 )
             logger.info(
                 "Vyper compilation returned %s layout variables",
@@ -1226,6 +1347,7 @@ class LayoutParser:
                 sources,
                 entry_source,
                 compile_settings,
+                include_runtime,
             )
 
     async def _run_vyper_outputs(
@@ -1234,7 +1356,9 @@ class LayoutParser:
         sources: dict[str, str],
         entry_source: str,
         compile_settings: dict[str, object],
-    ) -> tuple[dict, str]:
+        include_runtime: bool,
+    ) -> tuple[dict, str | None]:
+        outputs = _vyper_outputs(include_runtime)
         with tempfile.TemporaryDirectory() as tmpdir:
             source_root = Path(tmpdir)
             try:
@@ -1253,7 +1377,7 @@ class LayoutParser:
                 executable,
                 *options,
                 "-f",
-                "layout,bytecode_runtime",
+                ",".join(outputs),
                 str(source_path),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -1324,12 +1448,14 @@ class LayoutParser:
                     for line in stdout.decode("utf-8").splitlines()
                     if line.strip()
                 ]
-                if len(output_lines) != 2:
-                    raise ValueError("expected layout and runtime bytecode")
+                if len(output_lines) != len(outputs):
+                    raise ValueError(f"expected {' and '.join(outputs)}")
                 layout = json.loads(output_lines[0])
-                runtime_bytecode = output_lines[1].lower()
-                if not re.fullmatch(r"0x[0-9a-f]*", runtime_bytecode):
-                    raise ValueError("invalid runtime bytecode")
+                runtime_bytecode = None
+                if include_runtime:
+                    runtime_bytecode = output_lines[1].lower()
+                    if not re.fullmatch(r"0x[0-9a-f]*", runtime_bytecode):
+                        raise ValueError("invalid runtime bytecode")
             except (UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
                 raise CompilationError("Failed to parse Vyper compiler output") from exc
             if "storage_layout" in layout:

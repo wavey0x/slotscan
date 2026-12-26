@@ -401,6 +401,8 @@ class ContractHistoryResponse(BaseModel):
         "failed",
         "not_resolved",
     ] = "resolved"
+    # A compile is still running, so a later request may name more slots.
+    layout_pending: bool = False
     resolution: ContractResolutionResponse
     counts: ContractHistoryCountsResponse
     errors: list[str] = Field(default_factory=list)

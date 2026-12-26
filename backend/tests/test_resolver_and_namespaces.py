@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -11,12 +12,18 @@ from app.models.domain import (
     StorageVariable,
     VerificationResult,
 )
-from app.models.errors import CompilationError, ExecutionFailedError, RPCError
+from app.models.errors import (
+    CompilationError,
+    CompilationPendingError,
+    ExecutionFailedError,
+    RPCError,
+)
 from app.services.layout import LayoutParser
 from app.services.namespace_storage import (
     NamespaceStorageParser,
     compute_erc7201_root,
 )
+from app.services.resolved_code import ResolvedCodeCache
 from app.services.resolver import (
     BEACON_IMPL_SELECTOR,
     EIP1822_SLOT,
@@ -1188,6 +1195,114 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
         resolver.namespace_parser.parse_vyper_storage.assert_not_called()
         self.assertEqual(metadata.storage_layout.variables[0].provenance, "compiler_layout")
         self.assertEqual(metadata.storage_layout.storage_scheme, SEQUENTIAL_STORAGE)
+
+    async def test_names_are_inferred_only_while_a_compile_runs(self):
+        def vyper(version):
+            return VerificationResult(
+                source="sourcify",
+                match_type="full",
+                name="Vault",
+                compiler_version=version,
+                sources={"Vault.vy": f"# @version {version}\nowner: address\n"},
+                language="Vyper",
+            )
+
+        solidity = VerificationResult(
+            source="etherscan",
+            match_type="full",
+            name="C",
+            compiler_version="0.8.30",
+            sources={"C.sol": "contract C { address owner; }"},
+        )
+        pending, failed = CompilationPendingError("running"), CompilationError("no")
+        for name, verification, error, inferred in (
+            ("vyper pending", vyper("0.3.0"), pending, True),
+            ("vyper failed", vyper("0.3.0"), failed, False),
+            # Vyper 0.4 modules cannot be placed from the entry source.
+            ("vyper modules", vyper("0.4.0"), pending, False),
+            ("solidity pending", solidity, pending, True),
+        ):
+            with self.subTest(name):
+                compile_layout = AsyncMock(side_effect=error)
+                parser = LayoutParser()
+                parser.parse_vyper_with_artifact = compile_layout
+                parser.parse_with_artifact = compile_layout
+                resolver = _Resolver(
+                    object(),
+                    Settings(),
+                    layout_parser=parser,
+                    compile_wait_seconds=2.5,
+                )
+                resolver._fetch_verification = AsyncMock(return_value=verification)
+
+                metadata = await resolver.resolve(1, ADDRESS, 123)
+                await resolver.resolve(1, ADDRESS, 123)
+
+                layout = metadata.storage_layout
+                self.assertEqual(
+                    [(v.name, v.slot, v.confidence) for v in layout.variables]
+                    if layout
+                    else [],
+                    [("owner", 0, "inferred")] if inferred else [],
+                )
+                self.assertEqual(metadata.layout_pending, error is pending)
+                self.assertTrue(metadata.is_verified)
+                # Neither answer is final, so the second request asks again.
+                self.assertEqual(compile_layout.await_count, 2)
+                self.assertEqual(
+                    compile_layout.await_args.kwargs["compile_wait_seconds"], 2.5
+                )
+
+    async def test_waiting_for_a_compile_does_not_hold_up_a_transaction(self):
+        verification = VerificationResult(
+            source="sourcify",
+            match_type="full",
+            name="Vault",
+            compiler_version="0.3.0",
+            sources={"Vault.vy": "# @version 0.3.0\nowner: address\n"},
+            language="Vyper",
+        )
+        parser = LayoutParser()
+        finish = asyncio.Event()
+
+        async def compile_slowly(**_kwargs):
+            await finish.wait()
+            return {"owner": {"type": "address", "slot": 0}}, None
+
+        parser._compile_vyper_with_layout = AsyncMock(side_effect=compile_slowly)
+        artifacts = SimpleNamespace(
+            get=AsyncMock(return_value=None), save_detached=AsyncMock()
+        )
+        cache = ResolvedCodeCache(1024 * 1024)
+
+        def resolve(wait):
+            resolver = _Resolver(
+                object(),
+                Settings(),
+                layout_parser=parser,
+                compiler_artifact_repo=artifacts,
+                code_cache=cache,
+                compile_wait_seconds=wait,
+            )
+            resolver._fetch_verification = AsyncMock(return_value=verification)
+            return resolver.resolve(1, ADDRESS, 123)
+
+        contract_page = asyncio.create_task(resolve(None))
+        while not parser._compilations:
+            await asyncio.sleep(0)
+        transaction = await asyncio.wait_for(resolve(0), timeout=1)
+        finish.set()
+        page = await contract_page
+        later = await resolve(0)
+
+        self.assertTrue(transaction.layout_pending)
+        self.assertEqual(
+            transaction.storage_layout.variables[0].confidence, "inferred"
+        )
+        for exact in (page, later):
+            self.assertFalse(exact.layout_pending)
+            self.assertEqual(exact.storage_layout.variables[0].confidence, "exact")
+        parser._compile_vyper_with_layout.assert_awaited_once()
 
     async def test_compiler_supported_vyper_failure_stays_unresolved(self):
         class VyperResolver(_Resolver):

@@ -37,6 +37,7 @@ class ContractHistoryProjection:
     layouts_by_code_address: dict[str, StorageLayout]
     resolution_status: str
     errors: tuple[str, ...]
+    layout_pending: bool = False
 
 
 @dataclass(frozen=True)
@@ -179,7 +180,11 @@ class TransactionHistoryService:
                     )
                 except Exception as exc:
                     last_error = exc
-                    if isinstance(exc, NotAContractError):
+                    # A timeout has used up this contract's share of the wait.
+                    if isinstance(
+                        exc,
+                        (NotAContractError, asyncio.TimeoutError, TimeoutError),
+                    ):
                         break
 
             assert last_error is not None
@@ -345,6 +350,11 @@ class TransactionHistoryService:
                 layouts_by_code_address=layouts_by_code_address,
                 resolution_status=resolution_status,
                 errors=errors,
+                layout_pending=any(
+                    resolution.metadata is not None
+                    and resolution.metadata.layout_pending
+                    for resolution in relevant_resolutions
+                ),
             )
 
         projections = await asyncio.gather(*(project(owner) for owner in owners))
@@ -391,6 +401,7 @@ class TransactionHistoryService:
                 layout_parser=self.layout_parser,
                 compiler_artifact_repo=CompilerArtifactRepository(session),
                 code_cache=self.code_cache,
+                compile_wait_seconds=self.settings.compile_wait_seconds,
             )
             return await resolver.resolve(
                 chain_id,

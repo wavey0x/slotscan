@@ -95,7 +95,11 @@ class SQLiteRepositoryTests(unittest.IsolatedAsyncioTestCase):
                     await TraceCacheRepository(session).save(initial_trace)
 
                 async with session_factory() as session:
-                    await CompilerArtifactRepository(session).save(updated_artifact)
+                    artifacts = CompilerArtifactRepository(session)
+                # A background compile saves after its request has ended.
+                await artifacts.save_detached(updated_artifact)
+
+                async with session_factory() as session:
                     await SourceCacheRepository(session).save_not_found(
                         1,
                         ADDRESS,

@@ -13,6 +13,15 @@ class CompilerArtifactRepository:
         self.session = session
 
     async def save(self, artifact: RawCompilerArtifact) -> None:
+        await self._write(self.session, artifact)
+
+    async def save_detached(self, artifact: RawCompilerArtifact) -> None:
+        """Save in a new session, for a compile that outlives its request."""
+        async with AsyncSession(self.session.bind) as session:
+            await self._write(session, artifact)
+
+    @staticmethod
+    async def _write(session: AsyncSession, artifact: RawCompilerArtifact) -> None:
         values = {
             "fingerprint": artifact.fingerprint,
             "language": artifact.language,
@@ -31,8 +40,8 @@ class CompilerArtifactRepository:
                 if key != "fingerprint"
             },
         )
-        await self.session.execute(stmt)
-        await self.session.commit()
+        await session.execute(stmt)
+        await session.commit()
 
     async def get(self, fingerprint: str) -> RawCompilerArtifact | None:
         result = await self.session.execute(

@@ -17,7 +17,12 @@ from app.models.domain import (
     StorageLayout,
     VerificationResult,
 )
-from app.models.errors import ExecutionFailedError, NotAContractError, RPCError
+from app.models.errors import (
+    CompilationPendingError,
+    ExecutionFailedError,
+    NotAContractError,
+    RPCError,
+)
 from app.repositories.compiler_artifacts import CompilerArtifactRepository
 from app.repositories.source_cache import SourceCacheRepository
 from app.services.layout import LayoutParser
@@ -102,6 +107,7 @@ class ContractResolver:
         layout_parser: Optional[LayoutParser] = None,
         compiler_artifact_repo: Optional[CompilerArtifactRepository] = None,
         code_cache: Optional[ResolvedCodeCache] = None,
+        compile_wait_seconds: float | None = None,
     ):
         self.web3_provider = web3_provider
         self.settings = settings
@@ -113,6 +119,8 @@ class ContractResolver:
         self.code_cache = code_cache or ResolvedCodeCache(
             settings.resolved_code_cache_bytes
         )
+        # None waits for a compile to end instead of inferring from source.
+        self.compile_wait_seconds = compile_wait_seconds
 
     async def resolve(
         self,
@@ -203,6 +211,7 @@ class ContractResolver:
             compiler_artifact_fingerprint=resolved.compiler_artifact_fingerprint,
             layout_provenance=resolved.layout_provenance,
             layout_source_address=resolved.layout_source_address,
+            layout_pending=resolved.is_pending,
         )
 
     async def _resolve_code(
@@ -217,7 +226,9 @@ class ContractResolver:
         cached = self.code_cache.get(identity)
         if cached is not None:
             return cached
-        async with self.code_cache.hold(identity):
+        # Someone who waits for a whole compile must not hold up those who don't.
+        waits_for_compile = self.compile_wait_seconds is None
+        async with self.code_cache.hold((identity, waits_for_compile)):
             cached = self.code_cache.get(identity)
             if cached is not None:
                 return cached
@@ -250,6 +261,7 @@ class ContractResolver:
         namespace_compiler_output = None
         exact_namespace_base = False
         is_final = True
+        is_pending = False
         language = verification.language or "Solidity"
 
         if verification.storage_layout:
@@ -334,6 +346,7 @@ class ContractResolver:
                         metadata_settings=verification.compiler_settings,
                         contract_fqname=compilation_target,
                         compiler_artifact_repo=self.compiler_artifact_repo,
+                        compile_wait_seconds=self.compile_wait_seconds,
                     )
                 )
                 exact_namespace_base = True
@@ -350,6 +363,7 @@ class ContractResolver:
                             compiler_settings=verification.compiler_settings,
                             harness_source=harness_source,
                             compiler_artifact_repo=self.compiler_artifact_repo,
+                            compile_wait_seconds=self.compile_wait_seconds,
                         )
                     )
                     for type_id, type_info in namespace_types.items():
@@ -361,6 +375,7 @@ class ContractResolver:
                         parsed_layout.types[type_id] = type_info
             except Exception as e:
                 is_final = False
+                is_pending = isinstance(e, CompilationPendingError)
                 logger.warning(
                     "Exact Solidity layout unavailable for %s: %s",
                     code_address,
@@ -410,6 +425,7 @@ class ContractResolver:
             and not (parsed_layout and parsed_layout.variables)
         ):
             policy = vyper_storage_policy(verification.compiler_version)
+            infer_layout = not policy.compiler_layout_supported
             if policy.compiler_layout_supported:
                 try:
                     parsed_layout, compiler_artifact = (
@@ -425,8 +441,15 @@ class ContractResolver:
                             ),
                             compiler_settings=verification.compiler_settings,
                             compiler_artifact_repo=self.compiler_artifact_repo,
+                            compile_wait_seconds=self.compile_wait_seconds,
                         )
                     )
+                except CompilationPendingError:
+                    is_final = False
+                    is_pending = True
+                    # Vyper 0.4 spreads storage over modules, which the entry
+                    # source alone cannot place.
+                    infer_layout = policy.version < (0, 4, 0)
                 except Exception as e:
                     is_final = False
                     logger.warning(
@@ -434,7 +457,7 @@ class ContractResolver:
                         verification.compiler_version,
                         e,
                     )
-            elif not (parsed_layout and parsed_layout.variables):
+            if infer_layout:
                 try:
                     parsed_layout = self.namespace_parser.parse_vyper_storage(
                         verification.sources,
@@ -487,6 +510,7 @@ class ContractResolver:
             layout_provenance="verified_source" if parsed_layout else None,
             layout_source_address=code_address if parsed_layout else None,
             is_final=is_final,
+            is_pending=is_pending,
         )
 
     async def _resolve_delegated(
@@ -544,6 +568,7 @@ class ContractResolver:
             layout_source_address=(
                 delegate.layout_source_address if delegate else None
             ),
+            layout_pending=delegate.layout_pending if delegate else False,
         )
 
     async def _resolve_equivalent_code(
@@ -553,15 +578,15 @@ class ContractResolver:
         runtime_bytecode: bytes,
     ) -> ResolvedCode:
         """Borrow a layout from verified twins, if they all prove the same one."""
-        unresolved = ResolvedCode(is_final=False)
         twins = await self.source_cache_repo.get_verified_twins(
             chain_id,
             code_hash,
             limit=MAX_EQUIVALENT_TWINS + 1,
         )
         if len(twins) > MAX_EQUIVALENT_TWINS:
-            return unresolved
+            return ResolvedCode(is_final=False)
 
+        is_pending = False
         proofs: dict[str, EquivalentLayout] = {}
         for address in twins:
             identity = code_identity(chain_id, address, code_hash)
@@ -572,6 +597,7 @@ class ContractResolver:
                 try:
                     proof = await self._prove_equivalent_twin(twin, runtime_bytecode)
                 except Exception as exc:
+                    is_pending |= isinstance(exc, CompilationPendingError)
                     logger.info(
                         "Equivalent layout proof unavailable for %s: %s",
                         address,
@@ -588,7 +614,7 @@ class ContractResolver:
                 code_hash,
             )
         if len(proofs) != 1:
-            return unresolved
+            return ResolvedCode(is_final=False, is_pending=is_pending)
         proof = next(iter(proofs.values()))
         return ResolvedCode(
             verification=proof.verification,
@@ -598,6 +624,7 @@ class ContractResolver:
             layout_provenance="bytecode_equivalent",
             layout_source_address=proof.source_address,
             is_final=False,
+            is_pending=is_pending,
         )
 
     async def _prove_equivalent_twin(
@@ -640,6 +667,8 @@ class ContractResolver:
                     entry_source=entry_source,
                     compiler_settings=verification.compiler_settings,
                     compiler_artifact_repo=self.compiler_artifact_repo,
+                    include_runtime=True,
+                    compile_wait_seconds=self.compile_wait_seconds,
                 )
             )
             if not self._vyper_artifact_matches_runtime(
@@ -657,6 +686,7 @@ class ContractResolver:
                 contract_fqname=compilation_target,
                 compiler_artifact_repo=self.compiler_artifact_repo,
                 include_runtime=True,
+                compile_wait_seconds=self.compile_wait_seconds,
             )
             if not self._artifact_matches_runtime(
                 artifact,

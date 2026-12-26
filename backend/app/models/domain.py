@@ -304,6 +304,8 @@ class ContractMetadata:
     compiler_artifact_fingerprint: Optional[str] = None
     layout_provenance: Optional[str] = None
     layout_source_address: Optional[str] = None
+    # A compile is still running, so a better layout may follow.
+    layout_pending: bool = False
 
 
 @dataclass
