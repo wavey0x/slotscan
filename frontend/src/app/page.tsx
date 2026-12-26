@@ -1,7 +1,6 @@
 import { PageFrame } from '@/components/layout/PageFrame';
-import { Examples } from '@/components/search/Examples';
-import { RecentSearches } from '@/components/search/RecentSearches';
 import { SearchForm } from '@/components/search/SearchForm';
+import { StartingPoints } from '@/components/search/StartingPoints';
 
 export default function HomePage() {
   return (
@@ -14,8 +13,7 @@ export default function HomePage() {
           Paste a contract to read its layout, or a transaction to see every write.
         </p>
         <SearchForm />
-        <Examples />
-        <RecentSearches className="mt-9" />
+        <StartingPoints />
       </div>
     </PageFrame>
   );

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import icon from '@/app/icon.svg';
 import { GlobalLookup } from '@/components/search/GlobalLookup';
+import { MainNav } from '@/components/layout/MainNav';
 import { ThemeToggle } from '@/components/layout/ThemeToggle';
 
 export function Header() {
@@ -19,14 +20,9 @@ export function Header() {
           />
           <span>SlotScan</span>
         </Link>
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:justify-start">
+        <MainNav />
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
           <GlobalLookup />
-          <Link
-            href="/1/compare"
-            className="touch-hitbox px-2 font-medium text-gray-500 no-underline transition-colors hover:text-gray-900 hover:no-underline sm:ml-auto"
-          >
-            Compare
-          </Link>
           <ThemeToggle />
         </div>
       </div>

@@ -665,8 +665,8 @@ test('home offers examples that open in one click', async ({ page }) => {
 
   const examples = page.getByTestId('examples');
   await expect(examples.getByRole('link')).toHaveCount(4);
-  await expect(examples.locator('a[href^="/1/tx/0x"]')).toHaveCount(2);
-  await expect(examples.getByRole('link', { name: /USDT/ })).toHaveAttribute('href', `/1/${TETHER_ADDRESS}`);
+  await expect(examples.getByRole('link', { name: /^Transaction/ })).toHaveCount(2);
+  await expect(examples.getByRole('link', { name: /^Contract USDT/ })).toHaveAttribute('href', `/1/${TETHER_ADDRESS}`);
 
   await examples.getByRole('link', { name: /vesting escrows/ }).click();
   await expect(page).toHaveURL(`/1/tx/${NESTED_STRUCT_MAPPING_TX}`);

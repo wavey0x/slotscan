@@ -93,7 +93,7 @@ export function GlobalLookup() {
 
   return (
     <>
-      <form onSubmit={submit} className="hidden w-full max-w-[25rem] sm:flex">
+      <form onSubmit={submit} className="mr-auto hidden w-full max-w-[25rem] sm:flex">
         {input('global-lookup')}
       </form>
       <button

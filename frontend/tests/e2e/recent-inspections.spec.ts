@@ -40,6 +40,27 @@ test('not-found transactions stay out of recently viewed', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Recent' })).toHaveCount(0);
 });
 
+test('the nav marks inspecting or comparing on every page and fits a small phone', async ({ page }) => {
+  await page.route('**/api/slotscan/**', (route) => route.abort());
+  await page.setViewportSize({ width: 320, height: 640 });
+  const current = page.getByRole('navigation', { name: 'Main' }).locator('[aria-current]');
+
+  for (const [path, label] of [
+    ['/', 'Inspect'],
+    [`/1/${ADDRESS}`, 'Inspect'],
+    [`/1/tx/0x${'12'.repeat(32)}`, 'Inspect'],
+    ['/1/compare', 'Compare'],
+  ]) {
+    await page.goto(path);
+    await expect(current).toHaveText([label]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  }
+
+  await page.getByRole('link', { name: 'Inspect', exact: true }).click();
+  await expect(page).toHaveURL('/');
+  await expect(current).toHaveText(['Inspect']);
+});
+
 test('contracts that loaded appear in recently viewed, and failed ones do not', async ({ page }) => {
   await page.goto(`/1/${ADDRESS}`);
   await expect(page.getByText('Storage view unavailable')).toBeVisible();
@@ -78,5 +99,11 @@ test('contracts that loaded appear in recently viewed, and failed ones do not', 
   const links = recent.getByRole('link');
   await expect(links).toHaveCount(1);
   await expect(links).toHaveAttribute('href', `/1/${ADDRESS}`);
-  await expect(links).toContainText('Vault');
+  await expect(links).toHaveAccessibleName(/^Contract Vault/);
+
+  // Your own history comes before the examples, and clearing it leaves them.
+  const headings = page.getByRole('heading', { level: 2 });
+  await expect(headings).toHaveText(['Recent', 'Try an example']);
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await expect(headings).toHaveText(['Try an example']);
 });
