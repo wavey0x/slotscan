@@ -6,7 +6,6 @@ from web3 import Web3
 
 from app.config import Settings
 from app.models.domain import (
-    ContractMetadata,
     StorageLayout,
     StorageType,
     StorageVariable,
@@ -1224,44 +1223,6 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(metadata.storage_layout)
         resolver.namespace_parser.parse_vyper_storage.assert_not_called()
 
-    def test_compiler_supported_vyper_cache_requires_compiler_artifact(self):
-        value_type = StorageType("uint256", "uint256", "value", "inplace", 32)
-        layout = StorageLayout(
-            contract_name="Vault",
-            variables=[
-                StorageVariable(
-                    "totalSupply",
-                    14,
-                    0,
-                    32,
-                    value_type.id,
-                    value_type.label,
-                    provenance="source_inference",
-                    confidence="inferred",
-                )
-            ],
-            types={value_type.id: value_type},
-            language="Vyper",
-            compiler_version="vyper:0.4.3",
-            storage_scheme=SEQUENTIAL_STORAGE,
-        )
-
-        self.assertFalse(
-            ContractResolver._cached_layout_is_usable(
-                ContractMetadata(chain_id=1, address=ADDRESS, storage_layout=layout)
-            )
-        )
-        self.assertTrue(
-            ContractResolver._cached_layout_is_usable(
-                ContractMetadata(
-                    chain_id=1,
-                    address=ADDRESS,
-                    storage_layout=layout,
-                    compiler_artifact_fingerprint="ab" * 32,
-                )
-            )
-        )
-
     async def test_verified_source_without_a_layout_is_compiled_before_inferring(self):
         source = "contract C { uint256 total; }"
 
@@ -1527,81 +1488,6 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-    async def test_historical_binding_rehydrates_block_specific_sources(self):
-        expected = SimpleNamespace(
-            code_hash=Web3.keccak(b"\x60\x00").hex(),
-            is_verified=True,
-            storage_layout={
-                "contract_name": "Cached",
-                "scopes": [
-                    {
-                        "id": "default",
-                        "kind": "default",
-                        "root_slot": 0,
-                        "formula": None,
-                        "provenance": "compiler_layout",
-                        "confidence": "exact",
-                    }
-                ],
-                "variables": [
-                    {
-                        "name": "owner",
-                        "slot": 0,
-                        "offset": 0,
-                        "size": 20,
-                        "type_id": "address",
-                        "label": "address",
-                        "provenance": "source_inference",
-                        "confidence": "inferred",
-                        "scope_id": "default",
-                    }
-                ],
-                "types": {
-                    "address": {
-                        "id": "address",
-                        "label": "address",
-                        "kind": "value",
-                        "encoding": "inplace",
-                        "num_bytes": 20,
-                    }
-                },
-                "language": "Vyper",
-                "compiler_version": "0.2.4",
-                "storage_scheme": "vyper_legacy_hashed",
-            },
-        )
-
-        class Repo:
-            async def get_at_block(self, chain_id, address, block_number):
-                self.lookup = (chain_id, address, block_number)
-                return expected
-
-            def to_metadata(self, row):
-                from app.models.domain import ContractMetadata, StorageLayout
-
-                return ContractMetadata(
-                    chain_id=1,
-                    address=ADDRESS,
-                    is_verified=True,
-                    storage_layout=StorageLayout.from_dict(row.storage_layout),
-                    compiler_artifact_fingerprint=None,
-                )
-
-        repo = Repo()
-        resolver = _Resolver(object(), Settings(), contract_repo=repo)
-        metadata = await resolver.resolve(1, ADDRESS, block_number=123)
-        self.assertEqual(repo.lookup[2], 123)
-        self.assertEqual(metadata.storage_layout.contract_name, "Cached")
-        self.assertEqual(
-            metadata.sources,
-            {"C.sol": "contract AlreadyLaidOut {}"},
-        )
-        resolver.verification_service.resolve.assert_awaited_once_with(
-            1,
-            Web3.to_checksum_address(ADDRESS),
-            Web3.keccak(b"\x60\x00").hex(),
-            resolver.source_cache_repo,
-        )
 
 if __name__ == "__main__":
     unittest.main()

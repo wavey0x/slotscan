@@ -10,9 +10,8 @@ import re
 import resource
 import shutil
 import tempfile
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Optional, TypeVar
 
@@ -34,6 +33,7 @@ from app.services.namespace_storage import (
     ERC7201_HARNESS_SOURCE,
 )
 from app.services.vyper_types import VyperTypeBuilder, name_interfaces
+from app.utils.keyed_locks import KeyedLocks
 from app.utils.vyper import (
     SEQUENTIAL_STORAGE,
     parse_vyper_version,
@@ -54,12 +54,6 @@ logger = logging.getLogger(__name__)
 
 class _CompilerOutputTooLarge(Exception):
     pass
-
-
-@dataclass
-class _ArtifactLockEntry:
-    lock: asyncio.Lock
-    users: int = 0
 
 
 _ArtifactValue = TypeVar("_ArtifactValue")
@@ -144,22 +138,7 @@ class LayoutParser:
         self._compilation_semaphore = asyncio.Semaphore(
             self.settings.max_parallel_compilations
         )
-        self._artifact_locks: dict[str, _ArtifactLockEntry] = {}
-
-    @asynccontextmanager
-    async def _artifact_lock(self, fingerprint: str) -> AsyncIterator[None]:
-        entry = self._artifact_locks.get(fingerprint)
-        if entry is None:
-            entry = _ArtifactLockEntry(asyncio.Lock())
-            self._artifact_locks[fingerprint] = entry
-        entry.users += 1
-        try:
-            async with entry.lock:
-                yield
-        finally:
-            entry.users -= 1
-            if entry.users == 0 and self._artifact_locks.get(fingerprint) is entry:
-                self._artifact_locks.pop(fingerprint, None)
+        self._artifact_locks = KeyedLocks()
 
     async def _load_or_compile_artifact(
         self,
@@ -227,7 +206,7 @@ class LayoutParser:
                 raise CompilationError("Compiler produced an invalid artifact")
             return loaded
 
-        async with self._artifact_lock(fingerprint):
+        async with self._artifact_locks.hold(fingerprint):
             cached = await read_cached()
             if cached is not None:
                 return cached

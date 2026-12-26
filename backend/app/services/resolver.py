@@ -1,8 +1,7 @@
 """Contract resolver for fetching metadata, proxy detection, and verification lookup."""
 
 import asyncio
-from dataclasses import dataclass
-import json
+from functools import lru_cache
 import logging
 import re
 from typing import Optional
@@ -20,10 +19,15 @@ from app.models.domain import (
 )
 from app.models.errors import ExecutionFailedError, NotAContractError, RPCError
 from app.repositories.compiler_artifacts import CompilerArtifactRepository
-from app.repositories.contracts import ContractRepository
 from app.repositories.source_cache import SourceCacheRepository
 from app.services.layout import LayoutParser
 from app.services.namespace_storage import NamespaceStorageParser
+from app.services.resolved_code import (
+    EquivalentLayout,
+    ResolvedCode,
+    ResolvedCodeCache,
+    code_identity,
+)
 from app.services.verification import VerificationService
 from app.services.web3_provider import Web3Provider
 from app.utils.vyper import vyper_storage_policy
@@ -79,14 +83,6 @@ VYPER_PROXY_SUFFIX = bytes.fromhex("5af4602c57600080fd5b6110006000f3")
 MAX_EQUIVALENT_TWINS = 25
 
 
-@dataclass(frozen=True)
-class _EquivalentLayout:
-    source_address: str
-    layout: StorageLayout
-    verification: VerificationResult
-    artifact: RawCompilerArtifact
-
-
 def _parse_eip7702_designator(bytecode: bytes) -> Optional[str]:
     """Return the one-hop delegate from an exact EIP-7702 designator."""
     if len(bytecode) != 23 or not bytecode.startswith(EIP7702_PREFIX):
@@ -103,20 +99,20 @@ class ContractResolver:
         settings: Settings,
         verification_service: VerificationService,
         source_cache_repo: SourceCacheRepository,
-        contract_repo: Optional[ContractRepository] = None,
         layout_parser: Optional[LayoutParser] = None,
         compiler_artifact_repo: Optional[CompilerArtifactRepository] = None,
-        use_binding_cache: bool = True,
+        code_cache: Optional[ResolvedCodeCache] = None,
     ):
         self.web3_provider = web3_provider
         self.settings = settings
         self.verification_service = verification_service
         self.source_cache_repo = source_cache_repo
-        self.contract_repo = contract_repo
         self.layout_parser = layout_parser or LayoutParser()
         self.namespace_parser = NamespaceStorageParser()
         self.compiler_artifact_repo = compiler_artifact_repo
-        self.use_binding_cache = use_binding_cache
+        self.code_cache = code_cache or ResolvedCodeCache(
+            settings.resolved_code_cache_bytes
+        )
 
     async def resolve(
         self,
@@ -129,8 +125,8 @@ class ContractResolver:
         """
         Resolve full contract metadata.
 
-        Chain code is checked before address caches so mutable EIP-7702
-        delegations cannot return a stale layout.
+        Code, delegation, and proxy state are read from the chain every time.
+        Only what follows from the code itself comes from the cache.
         """
         address = Web3.to_checksum_address(address)
 
@@ -155,97 +151,108 @@ class ContractResolver:
                 delegation_status="nested",
             )
 
-        # Address caches may reuse a proven layout, but they do not establish
-        # whether the current chain state is a proxy or which implementation it
-        # targets.
         proxy_info = (
             await self.detect_proxy(chain_id, address, block_number, bytecode)
             if follow_proxy
             else None
         )
 
-        # Source data is keyed by the runtime code that is actually verified,
-        # not by the address whose storage is being interpreted. Resolve that
-        # identity before consulting binding caches so cached layouts can be
-        # recomposed with their separately persisted source payload.
+        # Source data belongs to the code that runs, not to the address whose
+        # storage is being interpreted.
         code_address = address
-        verification_bytecode = bytecode
+        code = bytecode
         if proxy_info:
             code_address = Web3.to_checksum_address(
                 proxy_info.implementation_address
             )
-            verification_bytecode = await self._read_code(
+            code = await self._read_code(chain_id, code_address, block_number)
+        resolved = (
+            await self._resolve_code(
                 chain_id,
                 code_address,
-                block_number,
+                Web3.keccak(code).hex() if proxy_info else code_hash,
+                code,
             )
-            if not verification_bytecode:
-                result = ContractMetadata(
-                    chain_id=chain_id,
-                    address=address,
-                    code_hash=code_hash,
-                    is_proxy=True,
-                    proxy_type=proxy_info.proxy_type,
-                    implementation_address=code_address,
-                )
-                await self._save_binding(
-                    result,
-                    block_number=block_number,
-                    follow_proxy=follow_proxy,
-                )
-                return result
-        verification_code_hash = Web3.keccak(verification_bytecode).hex()
+            if code
+            else ResolvedCode()
+        )
+        verification = resolved.verification
+        return ContractMetadata(
+            chain_id=chain_id,
+            address=address,
+            code_hash=code_hash,
+            is_proxy=proxy_info is not None,
+            proxy_type=proxy_info.proxy_type if proxy_info else None,
+            implementation_address=code_address if proxy_info else None,
+            is_verified=resolved.is_verified,
+            verification_source=(
+                verification.source if resolved.is_verified else None
+            ),
+            name=verification.name if verification else None,
+            compiler_version=(
+                verification.compiler_version if verification else None
+            ),
+            compilation_target=(
+                verification.compilation_target if verification else None
+            ),
+            sources=verification.sources if verification else None,
+            compiler_settings=(
+                verification.compiler_settings if verification else None
+            ),
+            storage_layout=resolved.layout,
+            compiler_artifact_fingerprint=resolved.compiler_artifact_fingerprint,
+            layout_provenance=resolved.layout_provenance,
+            layout_source_address=resolved.layout_source_address,
+        )
 
-        if self.use_binding_cache and self.contract_repo:
-            historical = await self.contract_repo.get_at_block(
-                chain_id, address, block_number
+    async def _resolve_code(
+        self,
+        chain_id: int,
+        code_address: str,
+        code_hash: str,
+        bytecode: bytes,
+    ) -> ResolvedCode:
+        """Resolve source and layout once for each exact piece of code."""
+        identity = code_identity(chain_id, code_address, code_hash)
+        cached = self.code_cache.get(identity)
+        if cached is not None:
+            return cached
+        async with self.code_cache.hold(identity):
+            cached = self.code_cache.get(identity)
+            if cached is not None:
+                return cached
+            verification = await self.verification_service.resolve(
+                chain_id,
+                code_address,
+                code_hash,
+                self.source_cache_repo,
             )
-            if (
-                historical
-                and self._cache_matches_code_hash(historical, code_hash)
-                and self._cache_matches_proxy(
-                    historical,
-                    proxy_info,
-                    follow_proxy=follow_proxy,
+            if verification is None:
+                # Someone may verify it at any time, so this is asked again.
+                return await self._resolve_equivalent_code(
+                    chain_id,
+                    code_hash,
+                    bytecode,
                 )
-                ):
-                metadata = self.contract_repo.to_metadata(historical)
-                if self._cached_layout_is_usable(metadata):
-                    return await self._with_cached_sources(
-                        metadata,
-                        chain_id=chain_id,
-                        code_address=code_address,
-                        code_hash=verification_code_hash,
-                    )
+            resolved = await self._resolve_verified_code(code_address, verification)
+            if resolved.is_final:
+                self.code_cache.put(identity, resolved)
+            return resolved
 
+    async def _resolve_verified_code(
+        self,
+        code_address: str,
+        verification: VerificationResult,
+    ) -> ResolvedCode:
+        """Find the most exact layout the verified source supports."""
         parsed_layout = None
         compiler_artifact = None
         namespace_compiler_output = None
         exact_namespace_base = False
+        is_final = True
+        language = verification.language or "Solidity"
 
-        language = "Solidity"
-        verification = await self.verification_service.resolve(
-            chain_id,
-            code_address,
-            verification_code_hash,
-            self.source_cache_repo,
-        )
-        equivalent = None
-        if verification is None:
-            equivalent = await self._resolve_equivalent_layout(
-                chain_id,
-                verification_code_hash,
-                verification_bytecode,
-            )
-            if equivalent:
-                parsed_layout = equivalent.layout
-                compiler_artifact = equivalent.artifact
-        if verification:
-            language = getattr(verification, "language", None) or "Solidity"
-        elif equivalent:
-            language = equivalent.verification.language or "Solidity"
-
-        if not parsed_layout and verification and verification.storage_layout:
+        if verification.storage_layout:
             try:
                 if "types" in verification.storage_layout and "storage" in verification.storage_layout:
                     parsed_layout = self.layout_parser.parse_from_raw_layout(
@@ -283,10 +290,10 @@ class ContractResolver:
             except Exception as e:
                 logger.warning(f"Failed to parse layout from verification: {e}")
                 parsed_layout = None
+                is_final = False
 
         has_erc7201_annotation = bool(
-            verification
-            and verification.sources
+            verification.sources
             and language == "Solidity"
             and any(
                 "@custom:storage-location erc7201:" in source
@@ -295,8 +302,7 @@ class ContractResolver:
         )
         # Without a published layout, compile rather than infer from the source.
         if (
-            verification
-            and verification.sources
+            verification.sources
             and verification.compiler_version
             and language == "Solidity"
             and (
@@ -354,6 +360,7 @@ class ContractResolver:
                             )
                         parsed_layout.types[type_id] = type_info
             except Exception as e:
+                is_final = False
                 logger.warning(
                     "Exact Solidity layout unavailable for %s: %s",
                     code_address,
@@ -363,7 +370,7 @@ class ContractResolver:
         # Sourcify can return a deliberately empty compiler layout for old
         # compiler versions and contracts that exclusively use custom storage
         # pointers. Derive those layouts from verified source without compiling.
-        if verification and verification.sources and language != "Vyper":
+        if verification.sources and language != "Vyper":
             try:
                 if parsed_layout is None:
                     parsed_layout = StorageLayout(
@@ -398,8 +405,7 @@ class ContractResolver:
                 logger.warning(f"Failed to parse verified source storage: {e}")
 
         if (
-            verification
-            and verification.sources
+            verification.sources
             and language == "Vyper"
             and not (parsed_layout and parsed_layout.variables)
         ):
@@ -422,6 +428,7 @@ class ContractResolver:
                         )
                     )
                 except Exception as e:
+                    is_final = False
                     logger.warning(
                         "Exact Vyper layout unavailable for %s: %s",
                         verification.compiler_version,
@@ -440,27 +447,24 @@ class ContractResolver:
         has_exact_compiler_layout = bool(
             compiler_artifact
             or (
-                verification
-                and verification.storage_layout is not None
+                verification.storage_layout is not None
                 and language != "Vyper"
             )
         )
         if parsed_layout and not parsed_layout.variables and not has_exact_compiler_layout:
             parsed_layout = None
         if parsed_layout:
-            if verification:
-                parsed_layout.language = language
-                parsed_layout.compiler_version = verification.compiler_version
-                if language == "Vyper" and not parsed_layout.storage_scheme:
-                    parsed_layout.storage_scheme = vyper_storage_policy(
-                        verification.compiler_version
-                    ).storage_scheme
-                elif language == "Solidity" and not parsed_layout.storage_scheme:
-                    parsed_layout.storage_scheme = "solidity"
+            parsed_layout.language = language
+            parsed_layout.compiler_version = verification.compiler_version
+            if language == "Vyper" and not parsed_layout.storage_scheme:
+                parsed_layout.storage_scheme = vyper_storage_policy(
+                    verification.compiler_version
+                ).storage_scheme
+            elif language == "Solidity" and not parsed_layout.storage_scheme:
+                parsed_layout.storage_scheme = "solidity"
             if (
                 language == "Solidity"
                 and compiler_artifact
-                and verification
                 and verification.sources
             ):
                 parsed_layout = self.namespace_parser.promote_exact_erc7201(
@@ -473,58 +477,17 @@ class ContractResolver:
                     compiler_version=verification.compiler_version,
                     max_slots=self.settings.max_slots_per_contract,
                 )
-        layout_identity = verification or (
-            equivalent.verification if equivalent else None
-        )
-        result = ContractMetadata(
-            chain_id=chain_id,
-            address=address,
-            code_hash=code_hash,
-            is_proxy=proxy_info is not None,
-            proxy_type=proxy_info.proxy_type if proxy_info else None,
-            implementation_address=(
-                proxy_info.implementation_address if proxy_info else None
-            ),
-            is_verified=verification is not None,
-            verification_source=verification.source if verification else None,
-            name=layout_identity.name if layout_identity else None,
-            compiler_version=(
-                layout_identity.compiler_version if layout_identity else None
-            ),
-            compilation_target=(
-                layout_identity.compilation_target if layout_identity else None
-            ),
-            sources=layout_identity.sources if layout_identity else None,
-            compiler_settings=(
-                layout_identity.compiler_settings if layout_identity else None
-            ),
-            storage_layout=parsed_layout,
+        return ResolvedCode(
+            verification=verification,
+            is_verified=True,
+            layout=parsed_layout,
             compiler_artifact_fingerprint=(
                 compiler_artifact.fingerprint if compiler_artifact else None
             ),
-            layout_provenance=(
-                "bytecode_equivalent"
-                if parsed_layout and equivalent
-                else "verified_source"
-                if parsed_layout and verification
-                else None
-            ),
-            layout_source_address=(
-                equivalent.source_address
-                if parsed_layout and equivalent
-                else code_address
-                if parsed_layout and verification
-                else None
-            ),
+            layout_provenance="verified_source" if parsed_layout else None,
+            layout_source_address=code_address if parsed_layout else None,
+            is_final=is_final,
         )
-
-        await self._save_binding(
-            result,
-            block_number=block_number,
-            follow_proxy=follow_proxy,
-        )
-
-        return result
 
     async def _resolve_delegated(
         self,
@@ -583,52 +546,67 @@ class ContractResolver:
             ),
         )
 
-    async def _resolve_equivalent_layout(
+    async def _resolve_equivalent_code(
         self,
         chain_id: int,
         code_hash: str,
         runtime_bytecode: bytes,
-    ) -> _EquivalentLayout | None:
-        if self.source_cache_repo is None:
-            return None
+    ) -> ResolvedCode:
+        """Borrow a layout from verified twins, if they all prove the same one."""
+        unresolved = ResolvedCode(is_final=False)
         twins = await self.source_cache_repo.get_verified_twins(
             chain_id,
             code_hash,
             limit=MAX_EQUIVALENT_TWINS + 1,
         )
         if len(twins) > MAX_EQUIVALENT_TWINS:
-            return None
+            return unresolved
 
-        proofs: dict[tuple[str, str], _EquivalentLayout] = {}
-        for twin in twins:
-            proof = await self._prove_equivalent_twin(twin, runtime_bytecode)
-            if proof is None:
-                continue
-            identity = (
-                proof.artifact.fingerprint,
-                json.dumps(
-                    proof.layout.to_dict(),
-                    sort_keys=True,
-                    separators=(",", ":"),
-                ),
+        proofs: dict[str, EquivalentLayout] = {}
+        for address in twins:
+            identity = code_identity(chain_id, address, code_hash)
+            if self.code_cache.has_proof(identity):
+                proof = self.code_cache.get_proof(identity)
+            else:
+                twin = await self.source_cache_repo.get(chain_id, address, code_hash)
+                try:
+                    proof = await self._prove_equivalent_twin(twin, runtime_bytecode)
+                except Exception as exc:
+                    logger.info(
+                        "Equivalent layout proof unavailable for %s: %s",
+                        address,
+                        exc,
+                    )
+                    continue
+                self.code_cache.put_proof(identity, proof)
+            if proof is not None:
+                proofs.setdefault(proof.layout_identity, proof)
+
+        if len(proofs) > 1:
+            logger.warning(
+                "Rejecting ambiguous equivalent layouts for code hash %s",
+                code_hash,
             )
-            proofs.setdefault(identity, proof)
-
         if len(proofs) != 1:
-            if len(proofs) > 1:
-                logger.warning(
-                    "Rejecting ambiguous equivalent layouts for code hash %s",
-                    code_hash,
-                )
-            return None
-        return next(iter(proofs.values()))
+            return unresolved
+        proof = next(iter(proofs.values()))
+        return ResolvedCode(
+            verification=proof.verification,
+            is_verified=False,
+            layout=proof.layout,
+            compiler_artifact_fingerprint=proof.artifact_fingerprint,
+            layout_provenance="bytecode_equivalent",
+            layout_source_address=proof.source_address,
+            is_final=False,
+        )
 
     async def _prove_equivalent_twin(
         self,
-        twin: ContractSourceCache,
+        twin: ContractSourceCache | None,
         runtime_bytecode: bytes,
-    ) -> _EquivalentLayout | None:
-        if not isinstance(twin.result, dict):
+    ) -> EquivalentLayout | None:
+        """Prove a twin by compiling it. An error means there is no answer yet."""
+        if twin is None or not isinstance(twin.result, dict):
             return None
         verification = VerificationResult.from_dict(twin.result)
         if (
@@ -653,65 +631,57 @@ class ContractResolver:
         if not contract_name:
             return None
 
-        try:
-            if verification.language == "Vyper":
-                layout, artifact = (
-                    await self.layout_parser.parse_vyper_with_artifact(
-                        contract_name=contract_name,
-                        sources=verification.sources,
-                        compiler_version=verification.compiler_version,
-                        entry_source=entry_source,
-                        compiler_settings=verification.compiler_settings,
-                        compiler_artifact_repo=self.compiler_artifact_repo,
-                    )
-                )
-                if not self._vyper_artifact_matches_runtime(
-                    artifact,
-                    runtime_bytecode,
-                ):
-                    return None
-            else:
-                layout, artifact = await self.layout_parser.parse_with_artifact(
+        if verification.language == "Vyper":
+            layout, artifact = (
+                await self.layout_parser.parse_vyper_with_artifact(
                     contract_name=contract_name,
                     sources=verification.sources,
                     compiler_version=verification.compiler_version,
+                    entry_source=entry_source,
                     compiler_settings=verification.compiler_settings,
-                    metadata_settings=verification.compiler_settings,
-                    contract_fqname=compilation_target,
                     compiler_artifact_repo=self.compiler_artifact_repo,
-                    include_runtime=True,
                 )
-                if not self._artifact_matches_runtime(
-                    artifact,
-                    verification,
-                    runtime_bytecode,
-                ):
-                    return None
-                layout.language = "Solidity"
-                layout.compiler_version = verification.compiler_version
-                layout.storage_scheme = "solidity"
-                layout = self.namespace_parser.promote_exact_erc7201(
-                    layout,
-                    compiler_output=artifact.compiler_output,
-                    sources=verification.sources,
-                    compiler_version=verification.compiler_version,
-                    max_slots=self.settings.max_slots_per_contract,
-                )
-            if not layout.variables or not self._layout_is_exact(layout):
-                return None
-        except Exception as exc:
-            logger.info(
-                "Equivalent layout proof unavailable for %s: %s",
-                twin.code_address,
-                exc,
             )
+            if not self._vyper_artifact_matches_runtime(
+                artifact,
+                runtime_bytecode,
+            ):
+                return None
+        else:
+            layout, artifact = await self.layout_parser.parse_with_artifact(
+                contract_name=contract_name,
+                sources=verification.sources,
+                compiler_version=verification.compiler_version,
+                compiler_settings=verification.compiler_settings,
+                metadata_settings=verification.compiler_settings,
+                contract_fqname=compilation_target,
+                compiler_artifact_repo=self.compiler_artifact_repo,
+                include_runtime=True,
+            )
+            if not self._artifact_matches_runtime(
+                artifact,
+                verification,
+                runtime_bytecode,
+            ):
+                return None
+            layout.language = "Solidity"
+            layout.compiler_version = verification.compiler_version
+            layout.storage_scheme = "solidity"
+            layout = self.namespace_parser.promote_exact_erc7201(
+                layout,
+                compiler_output=artifact.compiler_output,
+                sources=verification.sources,
+                compiler_version=verification.compiler_version,
+                max_slots=self.settings.max_slots_per_contract,
+            )
+        if not layout.variables or not self._layout_is_exact(layout):
             return None
 
-        return _EquivalentLayout(
+        return EquivalentLayout.build(
             source_address=Web3.to_checksum_address(twin.code_address),
             layout=layout,
             verification=verification,
-            artifact=artifact,
+            artifact_fingerprint=artifact.fingerprint,
         )
 
     @staticmethod
@@ -829,88 +799,6 @@ class ContractResolver:
                     for reference in references
                 )
         return tuple(ranges)
-
-    @staticmethod
-    def _cached_layout_is_usable(metadata: ContractMetadata) -> bool:
-        layout = metadata.storage_layout
-        if not isinstance(layout, StorageLayout) or not layout.variables:
-            return False
-        if (layout.language or "").lower() != "vyper":
-            return True
-        policy = vyper_storage_policy(
-            layout.compiler_version or metadata.compiler_version
-        )
-        return (
-            not policy.compiler_layout_supported
-            or bool(metadata.compiler_artifact_fingerprint)
-        )
-
-    async def _with_cached_sources(
-        self,
-        metadata: ContractMetadata,
-        *,
-        chain_id: int,
-        code_address: str,
-        code_hash: str,
-    ) -> ContractMetadata:
-        """Recompose a cached layout binding with its source-cache payload."""
-        source_address = metadata.layout_source_address or code_address
-        try:
-            verification = await self.verification_service.resolve(
-                chain_id,
-                source_address,
-                code_hash,
-                self.source_cache_repo,
-            )
-        except Exception:
-            logger.warning(
-                "Cached source hydration failed for %s",
-                source_address,
-            )
-            return metadata
-        if verification is None:
-            return metadata
-        metadata.compilation_target = verification.compilation_target
-        metadata.sources = verification.sources
-        metadata.compiler_settings = verification.compiler_settings
-        return metadata
-
-    @staticmethod
-    def _cache_matches_code_hash(row, code_hash: str) -> bool:
-        cached_hash = getattr(row, "code_hash", None)
-        return bool(cached_hash) and cached_hash.lower() == code_hash.lower()
-
-    @staticmethod
-    def _cache_matches_proxy(
-        row,
-        proxy_info: ProxyInfo | None,
-        *,
-        follow_proxy: bool,
-    ) -> bool:
-        """Require cached layout identity to match fresh proxy evidence."""
-        cached_is_proxy = bool(getattr(row, "is_proxy", False))
-        if not follow_proxy:
-            return not cached_is_proxy
-        if proxy_info is None:
-            return not cached_is_proxy
-        cached_implementation = getattr(row, "implementation_address", None)
-        return (
-            cached_is_proxy
-            and getattr(row, "proxy_type", None) == proxy_info.proxy_type
-            and bool(cached_implementation)
-            and cached_implementation.lower()
-            == proxy_info.implementation_address.lower()
-        )
-
-    async def _save_binding(
-        self,
-        metadata: ContractMetadata,
-        *,
-        block_number: int,
-        follow_proxy: bool,
-    ) -> None:
-        if self.use_binding_cache and follow_proxy and self.contract_repo:
-            await self.contract_repo.save_at_block(metadata, block_number)
 
     async def _read_code(
         self,
@@ -1150,6 +1038,7 @@ class ContractResolver:
         return bool(await self._read_code(chain_id, target_address, block))
 
     @staticmethod
+    @lru_cache(maxsize=512)  # The same contracts come back in every transaction.
     def _contains_opcode(bytecode: bytes, target: int) -> bool:
         """Find an opcode without treating PUSH data as executable code."""
         offset = 0

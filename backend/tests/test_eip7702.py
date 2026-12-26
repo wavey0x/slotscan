@@ -56,17 +56,6 @@ class _CodeProvider:
         return self.codes.get(address.lower(), b"")
 
 
-class _NoWriteRepository:
-    def __init__(self):
-        self.save_calls = []
-
-    async def get_at_block(self, chain_id, address, block_number):
-        return None
-
-    async def save_at_block(self, metadata, block_number):
-        self.save_calls.append((block_number, metadata.address))
-
-
 class DesignatorTests(unittest.TestCase):
     def test_exact_designator_is_parsed(self):
         self.assertEqual(_parse_eip7702_designator(DESIGNATOR), DELEGATE)
@@ -91,7 +80,6 @@ class DelegatedResolverTests(unittest.IsolatedAsyncioTestCase):
                 DELEGATE: b"\x60\x00",
             }
         )
-        repository = _NoWriteRepository()
         source_cache = object()
         verification_service = AsyncMock()
         verification_service.resolve.return_value = VerificationResult(
@@ -106,7 +94,6 @@ class DelegatedResolverTests(unittest.IsolatedAsyncioTestCase):
             Settings(),
             verification_service=verification_service,
             source_cache_repo=source_cache,
-            contract_repo=repository,
         )
         resolver.detect_proxy = AsyncMock(
             side_effect=AssertionError(
@@ -133,7 +120,6 @@ class DelegatedResolverTests(unittest.IsolatedAsyncioTestCase):
             Web3.keccak(b"\x60\x00").hex(),
             source_cache,
         )
-        self.assertEqual(repository.save_calls, [])
 
     async def test_empty_delegate_returns_delegated_metadata_without_layout(self):
         verification_service = AsyncMock()

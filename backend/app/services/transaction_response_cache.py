@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections import OrderedDict
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from time import monotonic
-from typing import AsyncIterator, Callable
+from typing import Callable
 
 from app.services.transaction_receipt import ReceiptIdentity
+from app.utils.keyed_locks import KeyedLocks
 
 
 @dataclass(frozen=True)
@@ -18,12 +18,6 @@ class TransactionResponseKey:
     tx_hash: str
     receipt: ReceiptIdentity
     include_global_order: bool
-
-
-@dataclass
-class _ResponseLockEntry:
-    lock: asyncio.Lock
-    users: int = 0
 
 
 @dataclass(frozen=True)
@@ -53,7 +47,7 @@ class TransactionResponseCache:
             _ResponseEntry,
         ] = OrderedDict()
         self._size_bytes = 0
-        self._locks: dict[TransactionResponseKey, _ResponseLockEntry] = {}
+        self._locks = KeyedLocks()
         self.hits = 0
         self.misses = 0
         self.stores = 0
@@ -149,20 +143,9 @@ class TransactionResponseCache:
         self._size_bytes -= len(entry.body)
         self.expirations += 1
 
-    @asynccontextmanager
-    async def hold(
+    def hold(
         self,
         key: TransactionResponseKey,
-    ) -> AsyncIterator[None]:
-        entry = self._locks.get(key)
-        if entry is None:
-            entry = _ResponseLockEntry(asyncio.Lock())
-            self._locks[key] = entry
-        entry.users += 1
-        try:
-            async with entry.lock:
-                yield
-        finally:
-            entry.users -= 1
-            if entry.users == 0 and self._locks.get(key) is entry:
-                self._locks.pop(key, None)
+    ) -> AbstractAsyncContextManager[None]:
+        """Let one request build a response while the others wait for it."""
+        return self._locks.hold(key)

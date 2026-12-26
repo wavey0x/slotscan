@@ -158,7 +158,7 @@ class TransactionResponseCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(result.body == expected_body for result in results))
         self.assertEqual(cache.entry_count, 1)
         self.assertEqual(cache.coalesced_hits, 7)
-        self.assertEqual(cache._locks, {})
+        self.assertEqual(len(cache._locks), 0)
 
     async def test_receipt_and_response_shape_are_part_of_cache_identity(self):
         changed_hash = "0x" + "ef" * 32
@@ -436,4 +436,4 @@ class TransactionResponseCacheTests(unittest.IsolatedAsyncioTestCase):
         release.set()
         await leader
 
-        self.assertEqual(cache._locks, {})
+        self.assertEqual(len(cache._locks), 0)

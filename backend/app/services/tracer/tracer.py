@@ -1,11 +1,10 @@
 """Transaction tracer for extracting storage changes from transactions."""
 
-import asyncio
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager
 from functools import partial
 import logging
-from dataclasses import asdict, dataclass, replace
-from typing import AsyncIterator, Optional
+from dataclasses import asdict, replace
+from typing import Optional
 
 from web3 import Web3
 
@@ -39,6 +38,7 @@ from app.services.tracer.extractor import (
 )
 from app.services.transaction_receipt import ReceiptIdentity
 from app.models.errors import TraceNotAvailableError
+from app.utils.keyed_locks import KeyedLocks
 
 logger = logging.getLogger(__name__)
 
@@ -46,41 +46,19 @@ logger = logging.getLogger(__name__)
 RawChange = tuple[str, str | None, str, int | None, int]
 
 
-@dataclass
-class _TraceLockEntry:
-    lock: asyncio.Lock
-    users: int = 0
-
-
 class TraceSingleFlight:
-    """Application-scoped per-transaction lock registry."""
+    """Extract each transaction's trace once, however many requests want it."""
 
     def __init__(self):
-        self._entries: dict[
-            tuple[int, str, ReceiptIdentity],
-            _TraceLockEntry,
-        ] = {}
+        self._locks = KeyedLocks()
 
-    @asynccontextmanager
-    async def hold(
+    def hold(
         self,
         chain_id: int,
         tx_hash: str,
         receipt: ReceiptIdentity,
-    ) -> AsyncIterator[None]:
-        key = (chain_id, tx_hash.lower(), receipt)
-        entry = self._entries.get(key)
-        if entry is None:
-            entry = _TraceLockEntry(asyncio.Lock())
-            self._entries[key] = entry
-        entry.users += 1
-        try:
-            async with entry.lock:
-                yield
-        finally:
-            entry.users -= 1
-            if entry.users == 0 and self._entries.get(key) is entry:
-                self._entries.pop(key, None)
+    ) -> AbstractAsyncContextManager[None]:
+        return self._locks.hold((chain_id, tx_hash.lower(), receipt))
 
 
 class TransactionAnalysisService:

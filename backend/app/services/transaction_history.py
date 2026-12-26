@@ -12,10 +12,10 @@ from app.db import async_session_factory
 from app.models.domain import ContractMetadata, StorageLayout, TransactionDiff
 from app.models.errors import NotAContractError
 from app.repositories.compiler_artifacts import CompilerArtifactRepository
-from app.repositories.contracts import ContractRepository
 from app.repositories.source_cache import SourceCacheRepository
 from app.repositories.trace_cache import TransactionTraceArtifactData
 from app.services.layout import LayoutParser
+from app.services.resolved_code import ResolvedCodeCache
 from app.services.resolver import ContractResolver
 from app.services.tracer import TransactionAnalysisService
 from app.services.tracer.journal import StorageJournal
@@ -63,12 +63,16 @@ class TransactionHistoryService:
         settings: Settings,
         layout_parser: LayoutParser,
         verification_service: VerificationService,
+        code_cache: ResolvedCodeCache | None = None,
     ):
         self.tracer = tracer
         self.web3_provider = web3_provider
         self.settings = settings
         self.layout_parser = layout_parser
         self.verification_service = verification_service
+        self.code_cache = code_cache or ResolvedCodeCache(
+            settings.resolved_code_cache_bytes
+        )
 
     async def analyze(
         self,
@@ -90,6 +94,7 @@ class TransactionHistoryService:
             journal,
         )
         owners = tuple(dict.fromkeys(owner.lower() for owner in discovered_owners))
+        owner_set = frozenset(owners)
         code_addresses_by_owner: dict[str, tuple[str, ...]] = {}
         if artifact.capabilities.get("code_attribution_complete", False):
             for event in journal.events:
@@ -189,76 +194,44 @@ class TransactionHistoryService:
                 ),
             )
 
-        async def resolve_targets(
-            targets: tuple[str, ...] | list[str],
-            *,
-            follow_proxy: bool,
-            follow_delegation: bool = True,
-        ) -> dict[str, MetadataResolution]:
-            """Resolve lazily so a large transaction cannot schedule unbounded work."""
-            ordered = tuple(dict.fromkeys(targets))
-            resolved: dict[str, MetadataResolution] = {}
-            pending = iter(ordered)
-
-            async def worker() -> None:
-                for target in pending:
-                    if loop.time() >= deadline:
-                        return
-                    resolved[target] = await resolve_target(
-                        target,
-                        follow_proxy=follow_proxy,
-                        follow_delegation=follow_delegation,
-                    )
-
-            await asyncio.gather(*(
-                worker()
-                for _ in range(min(
-                    len(ordered),
-                    max(1, self.settings.max_parallel_contract_resolutions),
-                ))
-            ))
-
-            for target in ordered:
-                resolved.setdefault(
-                    target,
-                    MetadataResolution(
-                        metadata=None,
-                        status="not_resolved",
-                    ),
-                )
-            return resolved
-
-        owner_resolutions = await resolve_targets(
-            owners,
-            follow_proxy=True,
-        )
-
+        owner_resolutions: dict[str, MetadataResolution] = {}
         direct_resolutions: dict[str, MetadataResolution] = {}
-        pending_direct_targets: list[str] = []
-        for owner in owners:
-            owner_result = owner_resolutions[owner]
-            for target in code_addresses_by_owner.get(owner.lower(), ()):
-                # Do not repeat an exhausted self-address lookup. A successfully
-                # identified proxy still needs a direct pass for its own code.
-                if (
-                    target == owner.lower()
-                    and (
-                        owner_result.metadata is None
-                        or not owner_result.metadata.is_proxy
-                    )
-                ):
-                    direct_resolutions[target] = owner_result
-                elif target not in pending_direct_targets:
-                    pending_direct_targets.append(target)
+        # Every address is known from the trace, so nothing waits for a second
+        # round. Owners come first; code that only ran on their behalf follows.
+        targets = dict.fromkeys((*owners, *sorted(direct_targets)))
+        pending = iter(targets)
 
-        if pending_direct_targets:
-            direct_resolutions.update(
-                await resolve_targets(
-                    pending_direct_targets,
-                    follow_proxy=False,
-                    follow_delegation=False,
-                )
-            )
+        async def worker() -> None:
+            """Take targets lazily so a large transaction stays bounded."""
+            for target in pending:
+                if loop.time() >= deadline:
+                    return
+                if target in owner_set:
+                    owner = await resolve_target(target, follow_proxy=True)
+                    owner_resolutions[target] = owner
+                    # Only a proxy's own code differs from what it resolved to.
+                    if owner.metadata is None or not owner.metadata.is_proxy:
+                        direct_resolutions[target] = owner
+                        continue
+                if target in direct_targets:
+                    direct_resolutions[target] = await resolve_target(
+                        target,
+                        follow_proxy=False,
+                        follow_delegation=False,
+                    )
+
+        await asyncio.gather(*(
+            worker()
+            for _ in range(min(
+                len(targets),
+                max(1, self.settings.max_parallel_contract_resolutions),
+            ))
+        ))
+        not_resolved = MetadataResolution(metadata=None, status="not_resolved")
+        for owner in owners:
+            owner_resolutions.setdefault(owner, not_resolved)
+        for target in direct_targets:
+            direct_resolutions.setdefault(target, not_resolved)
 
         async def project(address: str) -> ContractHistoryProjection:
             owner_resolution = owner_resolutions[address]
@@ -415,9 +388,9 @@ class TransactionHistoryService:
                 settings=self.settings,
                 verification_service=self.verification_service,
                 source_cache_repo=SourceCacheRepository(session),
-                contract_repo=ContractRepository(session),
                 layout_parser=self.layout_parser,
                 compiler_artifact_repo=CompilerArtifactRepository(session),
+                code_cache=self.code_cache,
             )
             return await resolver.resolve(
                 chain_id,

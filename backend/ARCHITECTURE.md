@@ -60,7 +60,11 @@ score, and is unavailable rather than partial when the analysis is incomplete.
   adding API hosts or sustained concurrent writes.
 - Trace artifacts are transaction-scoped and keyed by `(chain_id, tx_hash)`.
 - Contract projections are derived and are not duplicated in the trace cache.
-- Historical address/proxy/layout associations are keyed by block.
+- Code, delegation, and proxy state are read from the chain at the requested
+  block every time. What verified code resolves to, its source and layout, is
+  remembered in memory by `(chain_id, code_address, code_hash)` because no block
+  can change it. A restart rebuilds it from the stored sources and artifacts.
+  Unverified code and layouts whose compile failed are never remembered.
 - An unverified contract may borrow a layout from a verified contract whose code
   hash is identical. The source cache finds those twins, and the layout is used
   only when compiling the source reproduces the deployed bytecode.
@@ -76,7 +80,10 @@ score, and is unavailable rather than partial when the analysis is incomplete.
   status codes: a missing transaction or contract is 404, a failed upstream
   request is 502.
 - Contracts in a transaction are resolved by a small worker pool that shares one
-  bytecode read per contract and block.
+  bytecode read per contract and block. Storage owners and the code that ran on
+  their behalf are resolved together, not in rounds.
+- Sourcify is asked before Etherscan. A contract that neither knew last time is
+  asked about at both together, because only both answers can say so again.
 - A typed storage query names the block hash its page was read at. The layouts
   behind recent pages stay in memory, so a query costs one storage read. A
   failed read drops the entry, because the block may have been reorganized.

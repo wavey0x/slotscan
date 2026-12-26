@@ -205,7 +205,7 @@ class CompilerArtifactCacheTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(parser._compile_with_layout.await_count, 1)
         self.assertEqual(repo.save_count, 1)
-        self.assertEqual(parser._artifact_locks, {})
+        self.assertEqual(len(parser._artifact_locks), 0)
         self.assertEqual(
             [layout.to_dict() for layout, _artifact in results],
             [cached_layout.to_dict()] * 3,
@@ -266,7 +266,7 @@ class CompilerArtifactCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parser._compile_with_layout.await_count, 2)
         self.assertEqual(repo.rows, {})
         self.assertEqual(repo.save_count, 0)
-        self.assertEqual(parser._artifact_locks, {})
+        self.assertEqual(len(parser._artifact_locks), 0)
 
     async def test_vyper_entry_source_is_part_of_cache_identity(self):
         parser = LayoutParser()

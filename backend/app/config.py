@@ -31,6 +31,10 @@ class Settings(BaseSettings):
         default=64 * 1024 * 1024,
         alias="TRANSACTION_RESPONSE_CACHE_BYTES",
     )
+    resolved_code_cache_bytes: int = Field(
+        default=96 * 1024 * 1024,
+        alias="RESOLVED_CODE_CACHE_BYTES",
+    )
     terminal_response_cache_ttl_seconds: float = Field(
         default=60,
         alias="TERMINAL_RESPONSE_CACHE_TTL_SECONDS",

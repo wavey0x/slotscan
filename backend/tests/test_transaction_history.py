@@ -1007,7 +1007,7 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
         self.assertEqual(extraction_count, 1)
         self.assertEqual(repository.save_count, 1)
         self.assertTrue(all(result is repository.value for result in results))
-        self.assertEqual(single_flight._entries, {})
+        self.assertEqual(len(single_flight._locks), 0)
 
     async def test_cancelled_trace_waiter_does_not_leak_its_lock_entry(self):
         single_flight = TraceSingleFlight()
@@ -1033,7 +1033,7 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
         release.set()
         await leader
 
-        self.assertEqual(single_flight._entries, {})
+        self.assertEqual(len(single_flight._locks), 0)
 
     async def test_trace_limit_preserves_bounded_net_state(self):
         repository = SimpleNamespace(
@@ -1155,6 +1155,49 @@ class TransactionHistoryServiceTests(IsolatedAsyncioTestCase):
         )
         self.assertNotIn("secret", str(raised.exception.detail))
         self.assertNotIn("token", str(raised.exception.detail))
+
+    async def test_code_addresses_do_not_wait_for_their_storage_owners(self):
+        code_requested = asyncio.Event()
+
+        class OverlapService(TransactionHistoryService):
+            async def _resolve_metadata(
+                self, chain_id, address, block_number, code_reader, **options
+            ):
+                if address == CODE_A:
+                    code_requested.set()
+                else:
+                    await asyncio.wait_for(code_requested.wait(), 1)
+                return ContractMetadata(chain_id=chain_id, address=address)
+
+        executed_elsewhere = replace(
+            artifact(),
+            write_events=[
+                {**event, "code_address": CODE_A}
+                for event in artifact().write_events
+            ],
+        )
+        tracer = TransactionAnalysisService(
+            _NoopProvider(),
+            Settings(MAX_SSTORE_OPS=100),
+            TypeDecoder(),
+            trace_cache_repo=_CachedArtifactRepository(executed_elsewhere),
+        )
+        service = OverlapService(
+            tracer=tracer,
+            web3_provider=_NoopProvider(),
+            settings=tracer.settings,
+            layout_parser=None,
+            verification_service=object(),
+        )
+
+        result = await service.analyze(
+            1, executed_elsewhere.tx_hash, receipt=receipt_fixture()
+        )
+
+        self.assertEqual(
+            {contract.resolution_status for contract in result.contracts},
+            {"no_verified_source"},
+        )
 
     async def test_proxy_self_code_uses_only_its_direct_layout(self):
         value_type = StorageType(

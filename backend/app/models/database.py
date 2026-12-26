@@ -75,41 +75,6 @@ class CompilerArtifact(Base):
     )
 
 
-class HistoricalContractResolution(Base):
-    """Block-specific address-to-implementation/layout association."""
-
-    __tablename__ = "historical_contract_resolutions"
-
-    id = Column(Integer, primary_key=True)
-    chain_id = Column(Integer, nullable=False)
-    address = Column(String(100), nullable=False)
-    block_number = Column(BigInteger, nullable=False)
-    code_hash = Column(String(100), nullable=False)
-    is_proxy = Column(Boolean, default=False)
-    proxy_type = Column(String(50))
-    implementation_address = Column(String(100))
-    is_verified = Column(Boolean, default=False)
-    verification_source = Column(String(50))
-    name = Column(String(200))
-    compiler_version = Column(String(50))
-    compiler_artifact_fingerprint = Column(String(64))
-    layout_provenance = Column(String(32))
-    layout_source_address = Column(String(100))
-    storage_layout = Column(JSON)
-    created_at = Column(DateTime, server_default=func.now())
-    source_checked_at = Column(DateTime)
-
-    __table_args__ = (
-        Index(
-            "idx_historical_contract_resolution_lookup",
-            chain_id,
-            address,
-            block_number,
-            unique=True,
-        ),
-    )
-
-
 class ContractSourceCache(Base):
     """Normalized verification result for one exact runtime-code identity."""
 

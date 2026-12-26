@@ -1,4 +1,5 @@
 import unittest
+import asyncio
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call, patch
@@ -7,7 +8,6 @@ from web3 import Web3
 
 from app.config import Settings
 from app.models.domain import (
-    ContractMetadata,
     RawCompilerArtifact,
     StorageLayout,
     StorageType,
@@ -106,6 +106,7 @@ class _MemorySourceCache:
         result,
     ):
         self.rows[self._key(chain_id, code_address, code_hash)] = SimpleNamespace(
+            code_address=code_address.lower(),
             status="verified",
             result=result.to_dict(),
             checked_at=datetime.utcnow(),
@@ -120,7 +121,7 @@ class _MemorySourceCache:
 
     async def get_verified_twins(self, chain_id, code_hash, *, limit):
         return [
-            SimpleNamespace(code_address=address, result=row.result)
+            address
             for (row_chain_id, address, row_hash), row in sorted(
                 self.rows.items(), key=lambda item: item[0]
             )
@@ -128,31 +129,6 @@ class _MemorySourceCache:
             and row_hash == code_hash.lower()
             and row.status == "verified"
         ][:limit]
-
-
-class _NoBindings:
-    async def get_at_block(self, chain_id, address, block_number):
-        return None
-
-    async def save_at_block(self, metadata, block_number):
-        return None
-
-
-class _CachedBindings(_NoBindings):
-    def __init__(self, row, metadata):
-        self.row = row
-        self.metadata = metadata
-        self.saved = []
-
-    async def get_at_block(self, chain_id, address, block_number):
-        return self.row
-
-    def to_metadata(self, row):
-        return self.metadata
-
-    async def save_at_block(self, metadata, block_number):
-        self.saved.append(metadata)
-        return self.row
 
 
 class _Provider:
@@ -236,18 +212,13 @@ def _resolver(
     provider,
     service,
     cache,
-    *,
-    bindings=None,
-    use_binding_cache=True,
 ):
     return ContractResolver(
         web3_provider=provider,
         settings=Settings(),
         verification_service=service,
         source_cache_repo=cache,
-        contract_repo=bindings or _NoBindings(),
         layout_parser=LayoutParser(),
-        use_binding_cache=use_binding_cache,
     )
 
 
@@ -581,10 +552,6 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
                 return_value=cache,
             ),
             patch(
-                "app.services.transaction_history.ContractRepository",
-                return_value=_NoBindings(),
-            ),
-            patch(
                 "app.services.transaction_history.CompilerArtifactRepository",
                 return_value=None,
             ),
@@ -701,7 +668,7 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
         service._fetch_verification.assert_awaited_once_with(1, PROXY_A.lower())
         self.assertEqual(provider.storage_calls, [])
 
-    async def test_fresh_safe_evidence_replaces_stale_direct_binding(self):
+    async def test_safe_proxy_resolves_to_its_implementation(self):
         runtime = bytes.fromhex(
             "608060405273ffffffffffffffffffffffffffffffffffffffff600054167f"
             "a619486e00000000000000000000000000000000000000000000000000000000"
@@ -710,42 +677,6 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             "20d1429297349653a4918076d650332de1a1068c5f3e07c5c82360c277770b9"
             "55264736f6c63430007060033"
         )
-        code_hash = Web3.keccak(runtime).hex()
-        stale_layout = StorageLayout(
-            "StaleProxy",
-            [
-                StorageVariable(
-                    "singleton",
-                    0,
-                    0,
-                    32,
-                    "t_address",
-                    "address",
-                )
-            ],
-            {
-                "t_address": StorageType(
-                    "t_address",
-                    "address",
-                    "value",
-                    "inplace",
-                    20,
-                )
-            },
-        )
-        row = SimpleNamespace(
-            code_hash=code_hash,
-            is_proxy=False,
-            proxy_type=None,
-            implementation_address=None,
-        )
-        stale = ContractMetadata(
-            chain_id=1,
-            address=PROXY_A,
-            code_hash=code_hash,
-            storage_layout=stale_layout,
-        )
-        bindings = _CachedBindings(row, stale)
         test = self
 
         class Provider:
@@ -791,7 +722,6 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             Provider(),
             service,
             _MemorySourceCache(),
-            bindings=bindings,
         )
 
         result = await resolver.resolve(1, PROXY_A, 123)
@@ -804,82 +734,27 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             1,
             IMPLEMENTATION_A.lower(),
         )
-        self.assertTrue(bindings.saved[-1].is_proxy)
 
-    async def test_changed_proxy_target_replaces_historical_binding(self):
-        runtime = b"\x60\x00\xf4"
-        code_hash = Web3.keccak(runtime).hex()
-        stale_layout = StorageLayout(
-            "OldImplementation",
-            [
-                StorageVariable(
-                    "value",
-                    0,
-                    0,
-                    32,
-                    "t_uint256",
-                    "uint256",
-                )
-            ],
-            {
-                "t_uint256": StorageType(
-                    "t_uint256",
-                    "uint256",
-                    "value",
-                    "inplace",
-                    32,
-                )
-            },
-        )
-        row = SimpleNamespace(
-            code_hash=code_hash,
-            is_proxy=True,
-            proxy_type="eip1967",
-            implementation_address=IMPLEMENTATION_A.lower(),
-        )
-        stale = ContractMetadata(
-            chain_id=1,
-            address=PROXY_A,
-            code_hash=code_hash,
-            is_proxy=True,
-            proxy_type="eip1967",
-            implementation_address=IMPLEMENTATION_A,
-            name="OldImplementation",
-            storage_layout=stale_layout,
-        )
-        bindings = _CachedBindings(row, stale)
+    async def test_changed_proxy_target_is_not_masked_by_remembered_code(self):
         provider = _Provider(
             codes={
-                PROXY_A.lower(): runtime,
+                PROXY_A.lower(): b"\x60\x00\xf4",
+                IMPLEMENTATION_A.lower(): b"\x60\xaa",
                 IMPLEMENTATION_B.lower(): b"\x60\xbb",
             },
-            implementations={PROXY_A.lower(): IMPLEMENTATION_B},
+            implementations={
+                PROXY_A.lower(): {100: IMPLEMENTATION_A, 200: IMPLEMENTATION_B},
+            },
         )
-        service = VerificationService(Settings(), http_client=object())
-        service._fetch_verification = AsyncMock(
-            return_value=_verification_with_layout(
-                "NewImplementation",
-                "address",
-            )
-        )
-        resolver = _resolver(
-            provider,
-            service,
-            _MemorySourceCache(),
-            bindings=bindings,
-        )
+        resolver = _resolver(provider, _service(), _MemorySourceCache())
 
-        result = await resolver.resolve(1, PROXY_A, block_number=123)
+        old = await resolver.resolve(1, PROXY_A, block_number=100)
+        new = await resolver.resolve(1, PROXY_A, block_number=200)
 
-        self.assertTrue(result.is_proxy)
-        self.assertEqual(result.proxy_type, "eip1967")
-        self.assertEqual(result.implementation_address, IMPLEMENTATION_B)
-        self.assertEqual(result.name, "NewImplementation")
-        service._fetch_verification.assert_awaited_once_with(
-            1,
-            IMPLEMENTATION_B.lower(),
-        )
-        self.assertEqual(bindings.saved[-1].implementation_address, IMPLEMENTATION_B)
+        self.assertEqual(old.implementation_address, IMPLEMENTATION_A)
+        self.assertEqual(new.implementation_address, IMPLEMENTATION_B)
+        self.assertEqual(old.name, _verification(IMPLEMENTATION_A.lower()).name)
+        self.assertEqual(new.name, _verification(IMPLEMENTATION_B.lower()).name)
 
     async def test_authorities_share_delegate_and_changes_select_new_identity(self):
         provider = _Provider(
@@ -932,21 +807,72 @@ class ResolverSourceIdentityTests(unittest.IsolatedAsyncioTestCase):
             for address, _, _ in provider.storage_calls
         ))
 
-    async def test_source_cache_stays_active_without_binding_cache(self):
-        provider = _Provider(codes={DIRECT.lower(): b"\x60\x00"})
+    async def test_code_is_worked_out_once_across_blocks_and_requests(self):
+        provider = _Provider(codes={DIRECT.lower(): {100: b"\x60\x00", 200: b"\x60\x00", 300: b"\x60\x01"}})
         service = _service()
         cache = _MemorySourceCache()
-        resolver = _resolver(
-            provider,
-            service,
-            cache,
-            use_binding_cache=False,
+        first = _resolver(provider, service, cache)
+        first._resolve_verified_code = AsyncMock(
+            side_effect=first._resolve_verified_code
         )
 
-        await resolver.resolve(1, DIRECT, block_number=100)
-        await resolver.resolve(1, DIRECT, block_number=200)
+        await asyncio.gather(
+            first.resolve(1, DIRECT, block_number=100),
+            first.resolve(1, DIRECT, block_number=200),
+        )
+        self.assertEqual(first._resolve_verified_code.await_count, 1)
 
-        service._fetch_verification.assert_awaited_once_with(1, DIRECT.lower())
+        await first.resolve(1, DIRECT, block_number=300)  # Different code.
+        self.assertEqual(first._resolve_verified_code.await_count, 2)
+
+    async def test_a_layout_without_its_compile_is_tried_again(self):
+        provider = _Provider(codes={DIRECT.lower(): b"\x60\x00"})
+        service = VerificationService(Settings(), http_client=object())
+        service._fetch_verification = AsyncMock(
+            return_value=VerificationResult(
+                source="etherscan",
+                match_type="full",
+                name="C",
+                compiler_version="0.8.30",
+                sources={"C.sol": "contract C { uint256 total; }"},
+            )
+        )
+        resolver = _resolver(provider, service, _MemorySourceCache())
+        resolver.layout_parser.parse_with_artifact = AsyncMock(
+            side_effect=TimeoutError("compiler was busy")
+        )
+
+        inferred = await resolver.resolve(1, DIRECT, block_number=100)
+        await resolver.resolve(1, DIRECT, block_number=100)
+
+        self.assertEqual(
+            inferred.storage_layout.variables[0].provenance, "source_inference"
+        )
+        self.assertEqual(resolver.layout_parser.parse_with_artifact.await_count, 2)
+
+    async def test_a_twin_is_proven_once_unless_the_proof_failed(self):
+        source = Web3.to_checksum_address("0x" + "15" * 20)
+        metadata = b"\xa1\x64ipfs\x41\x01"
+        runtime = b"\x60\x00" + metadata + len(metadata).to_bytes(2, "big")
+        verification, layout, artifact = self._equivalence_fixture(runtime)
+        cache = _MemorySourceCache()
+        await cache.save_verified(1, source, Web3.keccak(runtime).hex(), verification)
+        service = VerificationService(Settings(), http_client=object())
+        service._fetch_verification = AsyncMock(return_value=None)
+        resolver = _resolver(
+            _Provider(codes={DIRECT.lower(): runtime}), service, cache
+        )
+        prove = resolver.layout_parser.parse_with_artifact = AsyncMock(
+            side_effect=[TimeoutError("compiler was busy"), (layout, artifact)]
+        )
+
+        names = [
+            (await resolver.resolve(1, DIRECT, block_number=block)).name
+            for block in (100, 200, 300)
+        ]
+
+        self.assertEqual(names, [None, "Equivalent", "Equivalent"])
+        self.assertEqual(prove.await_count, 2)
 
 
 if __name__ == "__main__":

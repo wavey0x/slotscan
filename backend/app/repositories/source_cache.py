@@ -40,10 +40,10 @@ class SourceCacheRepository:
         code_hash: str,
         *,
         limit: int,
-    ) -> list[ContractSourceCache]:
-        """Return verified sources for contracts with exactly this code."""
+    ) -> list[str]:
+        """Return the addresses of verified contracts with exactly this code."""
         statement = (
-            select(ContractSourceCache)
+            select(ContractSourceCache.code_address)
             .where(
                 ContractSourceCache.chain_id == chain_id,
                 ContractSourceCache.code_hash == code_hash.lower(),

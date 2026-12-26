@@ -11,11 +11,9 @@ from app.db import create_database_engine
 from app.models.database import (
     CompilerArtifact,
     ContractSourceCache,
-    HistoricalContractResolution,
 )
-from app.models.domain import ContractMetadata, RawCompilerArtifact
+from app.models.domain import RawCompilerArtifact
 from app.repositories.compiler_artifacts import CompilerArtifactRepository
-from app.repositories.contracts import ContractRepository
 from app.repositories.source_cache import SourceCacheRepository
 from tests.sqlite_utils import run_alembic, upgrade_database
 
@@ -50,26 +48,6 @@ EXPECTED_COLUMNS = {
         "compiler_output",
         "source_hashes",
         "created_at",
-    },
-    "historical_contract_resolutions": {
-        "id",
-        "chain_id",
-        "address",
-        "block_number",
-        "code_hash",
-        "is_proxy",
-        "proxy_type",
-        "implementation_address",
-        "is_verified",
-        "verification_source",
-        "name",
-        "compiler_version",
-        "compiler_artifact_fingerprint",
-        "layout_provenance",
-        "layout_source_address",
-        "storage_layout",
-        "created_at",
-        "source_checked_at",
     },
     "contract_source_cache": {
         "id",
@@ -125,10 +103,6 @@ class SQLiteMigrationTests(unittest.TestCase):
                             ("fingerprint",),
                             1,
                         ),
-                        "idx_historical_contract_resolution_lookup": (
-                            ("chain_id", "address", "block_number"),
-                            1,
-                        ),
                     },
                 )
 
@@ -155,7 +129,7 @@ class SQLiteMigrationTests(unittest.TestCase):
                 sync_engine.dispose()
 
 
-    def test_upgrade_clears_old_layouts_and_keeps_sources(self):
+    def test_upgrade_drops_old_layouts_and_keeps_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             database_path = Path(directory) / "slotscan.sqlite3"
             run_alembic(database_path, "upgrade", "001")
@@ -177,15 +151,15 @@ class SQLiteMigrationTests(unittest.TestCase):
                         )
                     )
                 run_alembic(database_path, "upgrade", "head")
+                self.assertNotIn(
+                    "historical_contract_resolutions",
+                    inspect(engine).get_table_names(),
+                )
                 with engine.connect() as connection:
-                    counts = [
-                        connection.scalar(text(f"SELECT count(*) FROM {table}"))
-                        for table in (
-                            "historical_contract_resolutions",
-                            "contract_source_cache",
-                        )
-                    ]
-                self.assertEqual(counts, [0, 1])
+                    sources = connection.scalar(
+                        text("SELECT count(*) FROM contract_source_cache")
+                    )
+                self.assertEqual(sources, 1)
             finally:
                 engine.dispose()
 
@@ -234,15 +208,6 @@ class SQLiteContentionTests(unittest.IsolatedAsyncioTestCase):
                                 source_hashes={"Contract.sol": fingerprint},
                             )
                         )
-                        await ContractRepository(session).save_at_block(
-                            ContractMetadata(
-                                chain_id=1,
-                                address=address,
-                                code_hash=code_hash,
-                                name=f"Contract{index}",
-                            ),
-                            block_number=20_000_000,
-                        )
 
                 await asyncio.gather(*(write_resolution(index) for index in range(8)))
 
@@ -250,7 +215,6 @@ class SQLiteContentionTests(unittest.IsolatedAsyncioTestCase):
                     for model in (
                         ContractSourceCache,
                         CompilerArtifact,
-                        HistoricalContractResolution,
                     ):
                         count = await session.scalar(
                             select(func.count()).select_from(model)

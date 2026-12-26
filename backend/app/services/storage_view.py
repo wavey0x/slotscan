@@ -140,10 +140,9 @@ class StorageViewService:
             settings=self.resolver.settings,
             verification_service=self.resolver.verification_service,
             source_cache_repo=self.resolver.source_cache_repo,
-            contract_repo=self.resolver.contract_repo,
             layout_parser=self.resolver.layout_parser,
             compiler_artifact_repo=self.resolver.compiler_artifact_repo,
-            use_binding_cache=False,
+            code_cache=self.resolver.code_cache,
         )
 
     async def prepare(

@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.db import get_session
-from app.repositories.contracts import ContractRepository
 from app.repositories.compiler_artifacts import CompilerArtifactRepository
 from app.repositories.source_cache import SourceCacheRepository
 from app.repositories.trace_cache import TraceCacheRepository
@@ -17,6 +16,7 @@ from app.services.layout import LayoutParser
 from app.services.layout_compatibility.compare import LayoutComparator
 from app.services.layout_compatibility.normalize import LayoutNormalizer
 from app.services.layout_compatibility.service import LayoutComparisonService
+from app.services.resolved_code import ResolvedCodeCache
 from app.services.resolver import ContractResolver
 from app.services.storage_view import RecentLayouts, StorageViewService
 from app.services.tracer import TransactionAnalysisService
@@ -59,11 +59,10 @@ def get_verification_service() -> VerificationService:
     )
 
 
-async def get_contract_repository(
-    session: AsyncSession = Depends(get_session),
-) -> ContractRepository:
-    """Get ContractRepository with session."""
-    return ContractRepository(session)
+@lru_cache()
+def get_resolved_code_cache() -> ResolvedCodeCache:
+    """Layouts of verified code, shared by every request."""
+    return ResolvedCodeCache(get_settings().resolved_code_cache_bytes)
 
 
 async def get_compiler_artifact_repository(
@@ -104,7 +103,6 @@ def get_transaction_response_cache() -> TransactionResponseCache:
 async def get_contract_resolver(
     web3_provider: Web3Provider = Depends(get_web3_provider),
     settings: Settings = Depends(get_settings),
-    contract_repo: ContractRepository = Depends(get_contract_repository),
     source_cache_repo: SourceCacheRepository = Depends(
         get_source_cache_repository
     ),
@@ -115,6 +113,7 @@ async def get_contract_resolver(
     compiler_artifact_repo: CompilerArtifactRepository = Depends(
         get_compiler_artifact_repository
     ),
+    code_cache: ResolvedCodeCache = Depends(get_resolved_code_cache),
 ) -> ContractResolver:
     """Get ContractResolver with dependencies."""
     return ContractResolver(
@@ -122,9 +121,9 @@ async def get_contract_resolver(
         settings=settings,
         verification_service=verification_service,
         source_cache_repo=source_cache_repo,
-        contract_repo=contract_repo,
         layout_parser=layout_parser,
         compiler_artifact_repo=compiler_artifact_repo,
+        code_cache=code_cache,
     )
 
 
@@ -197,6 +196,7 @@ async def get_transaction_history_service(
     verification_service: VerificationService = Depends(
         get_verification_service
     ),
+    code_cache: ResolvedCodeCache = Depends(get_resolved_code_cache),
 ) -> TransactionHistoryService:
     return TransactionHistoryService(
         tracer=tracer,
@@ -204,4 +204,5 @@ async def get_transaction_history_service(
         settings=settings,
         layout_parser=layout_parser,
         verification_service=verification_service,
+        code_cache=code_cache,
     )
