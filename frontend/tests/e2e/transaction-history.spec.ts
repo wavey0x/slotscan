@@ -796,6 +796,49 @@ test('a contract link opens that contract in the grouped view', async ({ page })
   await expect(page.locator(`#owner-${'88'.repeat(20)}`)).toBeInViewport();
 });
 
+test('a long report shows its first rows, then every row, in one view', async ({ page }) => {
+  // Two writes to each slot tell the views apart by their row counts.
+  const slots = Array.from({ length: 100 }, (_, slot) => {
+    const value = scalar(`value${slot}`, slot, slot, '1', '2');
+    return { ...value, changes: [value.changes[0], { ...value.changes[0], step: 100 + slot }] };
+  });
+  await page.addInitScript(() => {
+    const seen: number[] = [];
+    Object.assign(window, { seenRowCounts: seen });
+    new MutationObserver(() => {
+      const count = document.querySelectorAll('[data-testid="write-row"]').length;
+      if (count && count !== seen.at(-1)) seen.push(count);
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await openReport(page, [namedContract('Vault', '66', slots)]);
+
+  await expect(page.getByTestId('write-row')).toHaveCount(200);
+  await expect(page.getByTestId('write-row').getByRole('button')).toHaveText(
+    Array.from({ length: 200 }, (_, index) => String(index + 1)),
+  );
+  // Never the 100 rows of the grouped view.
+  expect(await page.evaluate(() => (window as any).seenRowCounts)).toEqual([60, 200]);
+});
+
+test('going back to a long report returns to the same place', async ({ page }) => {
+  await openReport(page, [
+    namedContract('Vault', '66', Array.from({ length: 150 }, (_, slot) => scalar(`value${slot}`, slot, slot, '1', '2'))),
+    namedContract('Token', '77', [scalar('supply', 1, 900, '7', '8')]),
+  ]);
+  const token = page.getByRole('link', { name: 'Token' }).last();
+  await token.scrollIntoViewIfNeeded();
+  const position = await page.evaluate(() => window.scrollY);
+  expect(position).toBeGreaterThan(1_000);
+
+  await token.click();
+  await expect(page).toHaveURL(new RegExp(`/1/0x${'77'.repeat(20)}$`));
+  await expect(page.getByTestId('transaction-report')).toHaveCount(0);
+  await page.goBack();
+
+  await expect(token).toBeInViewport();
+  expect(Math.abs(await page.evaluate(() => window.scrollY) - position)).toBeLessThan(5);
+});
+
 test('unnamed contracts distinguish layout, source, and raw-slot states', async ({ page }) => {
   const slot = { ...scalar('value', 3, 1, '1', '2'), variable_name: null, variable_path: null };
   const contract = (byte: string, overrides: Record<string, unknown>) => resolutionContract({

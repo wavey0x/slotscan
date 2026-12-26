@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, MouseEvent, ReactNode, useState } from 'react';
+import { memo, MouseEvent, ReactNode, startTransition, useEffect, useMemo, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { CompactValue } from '@/components/ui/CompactValue';
 import { DataTable, dataTableHeadCellClass } from '@/components/ui/DataTable';
@@ -37,6 +37,8 @@ const headClass = cn(dataTableHeadCellClass, 'px-[7px]');
 const firstLineClass = 'sm:[&>td]:border-t sm:[&>td]:border-gray-200 sm:[&>td]:pt-2.5';
 const lastLineClass = 'sm:[&>td]:pb-2.5';
 const COLUMN_COUNT = 8;
+/** More than a tall screen shows, and quick to draw. */
+const FIRST_ROWS = 60;
 
 /** Leave links, buttons, and text selection to themselves. */
 function isRowClick(event: MouseEvent): boolean {
@@ -343,6 +345,18 @@ const Group = memo(function Group({
   );
 });
 
+/** The groups that hold the first `count` rows, the last of them cut short. */
+function firstRows(groups: WriteGroup[], count: number): WriteGroup[] {
+  const first: WriteGroup[] = [];
+  let left = count;
+  for (const group of groups) {
+    if (left <= 0) break;
+    first.push(group.rows.length > left ? { ...group, rows: group.rows.slice(0, left) } : group);
+    left -= group.rows.length;
+  }
+  return first;
+}
+
 export function WriteTable({
   groups,
   chain,
@@ -350,6 +364,7 @@ export function WriteTable({
   isOrdered,
   view,
   sharedNames,
+  inParts,
 }: {
   groups: WriteGroup[];
   chain: string;
@@ -357,7 +372,16 @@ export function WriteTable({
   isOrdered: boolean;
   view: 'order' | 'contract';
   sharedNames: ReadonlySet<string>;
+  /** Show the first rows at once and draw the rest without blocking the page. */
+  inParts: boolean;
 }) {
+  const [isWhole, setIsWhole] = useState(!inParts);
+  useEffect(() => startTransition(() => setIsWhole(true)), []);
+  const drawn = useMemo(
+    () => (isWhole ? groups : firstRows(groups, FIRST_ROWS)),
+    [groups, isWhole],
+  );
+
   return (
     <DataTable minWidth="0" className="block text-sm sm:table">
       <thead role="rowgroup" className="hidden sm:table-header-group">
@@ -376,7 +400,7 @@ export function WriteTable({
           </th>
         </tr>
       </thead>
-      {groups.map((group) => (
+      {drawn.map((group) => (
         <Group
           key={group.id}
           group={group}

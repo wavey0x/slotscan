@@ -67,6 +67,7 @@ export function TransactionStorageExplorer({ chain, txHash }: TransactionStorage
     refetch,
     resolutionAutoRetryFinished,
   } = useTransactionStorageHistory(chain, txHash);
+  const [arrivedLater] = useState(!data);
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [search, setSearch] = useState('');
@@ -80,11 +81,12 @@ export function TransactionStorageExplorer({ chain, txHash }: TransactionStorage
   const [pendingView, setPendingView] = useState<ViewMode | null>(null);
   const [valueMode, selectValueMode] = useValueMode();
   const deferredSearch = useDeferredValue(search);
-  const view: ViewMode = requestedView === 'order' && data?.capabilities.execution_order_available
-    ? 'order'
-    : 'contract';
+  // Assume an order until the data denies one, or the wrong view draws first.
+  const hasOrder = data?.capabilities.execution_order_available ?? true;
+  const view: ViewMode = hasOrder ? requestedView : 'contract';
   const selectedView = pendingView ?? view;
-  const deferredView = useDeferredValue(view);
+  const deferredRequest = useDeferredValue(requestedView);
+  const deferredView: ViewMode = hasOrder ? deferredRequest : 'contract';
   const deferredValueMode = useDeferredValue(valueMode);
   const isViewPending = pendingView !== null || view !== deferredView;
   const showHex = deferredValueMode === 'hex';
@@ -321,6 +323,9 @@ export function TransactionStorageExplorer({ chain, txHash }: TransactionStorage
                 showHex={showHex}
                 isOrdered={capabilities.execution_order_available}
                 sharedNames={report!.sharedNames}
+                // Going back restores the scroll position, and a focus link
+                // jumps to a contract. Both need every row in place at once.
+                inParts={arrivedLater && !focusParam}
               />
             ) : (
               <Notice className="mt-4 text-center">
