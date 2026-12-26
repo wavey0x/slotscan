@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import json
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -15,11 +16,18 @@ from app.config import Settings
 from app.models.domain import VerificationResult
 from app.models.errors import VerificationProviderError
 from app.repositories.source_cache import SourceCacheRepository
+from app.utils.call_pacer import CallPacer
 
 
 logger = logging.getLogger(__name__)
 
 SourceIdentity = tuple[int, str, str]
+
+# Sourcify asks for this much rest once it has refused a request.
+SOURCIFY_REST_SECONDS = 60
+ETHERSCAN_WINDOW_SECONDS = 1.0
+# Other programs may be using the same key.
+ETHERSCAN_ATTEMPTS = 4
 
 
 def _vyper_compilation_target(
@@ -86,8 +94,13 @@ class VerificationService:
     ):
         self.settings = settings
         self.http_client = http_client
-        self._provider_semaphore = asyncio.Semaphore(
-            max(1, settings.max_parallel_verification_requests)
+        self._sourcify_slots = asyncio.Semaphore(
+            max(1, settings.max_parallel_sourcify_requests)
+        )
+        self._sourcify_rests_until = 0.0
+        self._etherscan_pacer = CallPacer(
+            settings.etherscan_calls_per_second,
+            ETHERSCAN_WINDOW_SECONDS,
         )
         self._in_flight: dict[
             SourceIdentity,
@@ -149,13 +162,12 @@ class VerificationService:
             return cached.result
 
         chain_id, code_address, code_hash = key
-        async with self._provider_semaphore:
-            fetch = (
-                self._recheck_unverified
-                if cached.was_unverified
-                else self._fetch_verification
-            )
-            result = await fetch(chain_id, code_address)
+        fetch = (
+            self._recheck_unverified
+            if cached.was_unverified
+            else self._fetch_verification
+        )
+        result = await fetch(chain_id, code_address)
 
         if result is not None:
             await cache_repo.save_verified(
@@ -298,13 +310,8 @@ class VerificationService:
         chain_id: int,
         address: str,
     ) -> VerificationResult | None:
-        url = f"https://sourcify.dev/server/v2/contract/{chain_id}/{address}"
         try:
-            status_code, data = await self._get_json_bounded(
-                url,
-                params={"fields": "sources,storageLayout,compilation"},
-                provider="sourcify",
-            )
+            status_code, data = await self._ask_sourcify(chain_id, address)
             if status_code == 404:
                 return None
             if status_code != 200:
@@ -357,6 +364,47 @@ class VerificationService:
             logger.warning("Invalid Sourcify response for %s: %s", address, exc)
             raise VerificationProviderError(["sourcify invalid response"]) from exc
 
+    async def _ask_sourcify(self, chain_id: int, address: str) -> tuple[int, object]:
+        async with self._sourcify_slots:
+            loop = asyncio.get_running_loop()
+            if loop.time() < self._sourcify_rests_until:
+                raise VerificationProviderError(["sourcify rate limited"])
+            try:
+                status_code, data = await asyncio.wait_for(
+                    self._get_json_bounded(
+                        f"https://sourcify.dev/server/v2/contract/{chain_id}/{address}",
+                        params={"fields": "sources,storageLayout,compilation"},
+                        provider="sourcify",
+                    ),
+                    self.settings.sourcify_timeout_seconds,
+                )
+            except asyncio.TimeoutError as exc:
+                logger.warning("Sourcify took too long for %s", address)
+                raise VerificationProviderError(["sourcify timeout"]) from exc
+            if status_code == 429:
+                logger.warning("Sourcify is rate limiting; resting")
+                self._sourcify_rests_until = loop.time() + SOURCIFY_REST_SECONDS
+            return status_code, data
+
+    async def _ask_etherscan(self, base_url: str, params: dict) -> tuple[int, object]:
+        """Ask at the pace the key allows, and again if it was still too fast."""
+        async with self._etherscan_pacer.turn():
+            for attempt in range(1, ETHERSCAN_ATTEMPTS + 1):
+                status_code, data = await self._get_json_bounded(
+                    base_url,
+                    params=params,
+                    provider="etherscan",
+                )
+                # The daily limit is worded differently, and no wait helps there.
+                if attempt == ETHERSCAN_ATTEMPTS or not (
+                    isinstance(data, dict)
+                    and "calls per sec" in str(data.get("result", "")).lower()
+                ):
+                    break
+                logger.info("Etherscan is rate limiting, attempt %s", attempt)
+                await asyncio.sleep(ETHERSCAN_WINDOW_SECONDS)
+        return status_code, data
+
     async def _try_etherscan(
         self,
         chain_id: int,
@@ -375,11 +423,7 @@ class VerificationService:
             "apikey": api_key,
         }
         try:
-            status_code, data = await self._get_json_bounded(
-                base_url,
-                params=params,
-                provider="etherscan",
-            )
+            status_code, data = await self._ask_etherscan(base_url, params)
             if status_code != 200:
                 raise VerificationProviderError(
                     [f"etherscan HTTP {status_code}"]
@@ -430,6 +474,7 @@ class VerificationService:
         provider: str,
     ) -> tuple[int, object]:
         limit = self.settings.max_verification_response_bytes
+        started_at = time.perf_counter()
         async with self.http_client.stream("GET", url, params=params) as response:
             content_length = response.headers.get("content-length")
             if content_length is not None:
@@ -449,6 +494,13 @@ class VerificationService:
                     )
                 body.extend(chunk)
 
+            logger.info(
+                "%s answered %s with %s bytes in %.0f ms",
+                provider,
+                response.status_code,
+                len(body),
+                (time.perf_counter() - started_at) * 1000,
+            )
             if response.status_code != 200:
                 return response.status_code, None
             return response.status_code, json.loads(body)

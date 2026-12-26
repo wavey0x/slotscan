@@ -3,7 +3,7 @@ import json
 import unittest
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from app.config import Settings
 from app.models.domain import VerificationResult
@@ -306,35 +306,93 @@ class VerificationServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(repo.not_found_writes, [])
                 self.assertEqual(repo.verified_writes, [])
 
-    async def test_global_provider_concurrency_is_limited(self):
-        repo = _MemorySourceCache()
-        service = _service(MAX_PARALLEL_VERIFICATION_REQUESTS=2)
+    async def test_concurrent_sourcify_requests_are_limited(self):
+        service = _service(MAX_PARALLEL_SOURCIFY_REQUESTS=2)
         active = 0
         peak = 0
-        lock = asyncio.Lock()
 
-        async def fetch(chain_id, address):
+        async def respond(url, *, params, provider):
             nonlocal active, peak
-            async with lock:
-                active += 1
-                peak = max(peak, active)
+            active += 1
+            peak = max(peak, active)
             await asyncio.sleep(0.01)
-            async with lock:
-                active -= 1
-            return _verified(address[-4:])
+            active -= 1
+            return 404, None
 
-        service._fetch_verification = AsyncMock(side_effect=fetch)
+        service._get_json_bounded = respond
         await asyncio.gather(*(
-            service.resolve(
-                1,
-                f"0x{index:040x}",
-                f"0x{index:064x}",
-                repo,
-            )
-            for index in range(8)
+            service._try_sourcify(1, f"0x{index:040x}") for index in range(8)
         ))
 
         self.assertEqual(peak, 2)
+
+    async def test_sourcify_is_left_alone_after_it_refuses_a_request(self):
+        service = _service()
+        service._get_json_bounded = AsyncMock(return_value=(429, None))
+        service._try_etherscan = AsyncMock(return_value=_verified())
+
+        for _ in range(3):
+            # Etherscan still answers for contracts it knows.
+            self.assertEqual(
+                await service._fetch_verification(1, ADDRESS), _verified()
+            )
+        self.assertEqual(service._get_json_bounded.await_count, 1)
+
+        # What Etherscan does not know stays unknown, not unverified.
+        service._try_etherscan.return_value = None
+        with self.assertRaisesRegex(VerificationProviderError, "sourcify rate"):
+            await service._fetch_verification(1, ADDRESS)
+
+        service._sourcify_rests_until = 0
+        service._get_json_bounded.return_value = (404, None)
+        self.assertIsNone(await service._fetch_verification(1, ADDRESS))
+        self.assertEqual(service._get_json_bounded.await_count, 2)
+
+    async def test_a_stalled_sourcify_leaves_the_question_to_etherscan(self):
+        service = _service(SOURCIFY_TIMEOUT_SECONDS=0.01)
+
+        async def stall(url, *, params, provider):
+            await asyncio.Event().wait()
+
+        service._get_json_bounded = stall
+        service._try_etherscan = AsyncMock(return_value=_verified())
+
+        self.assertEqual(
+            await asyncio.wait_for(service._fetch_verification(1, ADDRESS), 1),
+            _verified(),
+        )
+
+    async def test_etherscan_is_asked_again_when_its_rate_limit_is_hit(self):
+        limited = (200, {
+            "status": "0",
+            "message": "NOTOK",
+            "result": "Max calls per sec rate limit reached (3/sec)",
+        })
+        unverified = (200, {"status": "1", "result": [{"SourceCode": ""}]})
+        daily = (200, {
+            "status": "0",
+            "message": "NOTOK",
+            "result": "Max daily rate limit reached. 100000 (100%) of 100000",
+        })
+        for answers, calls, fails in (
+            ([limited, limited, unverified], 3, False),
+            ([limited] * 9, 4, True),
+            ([daily] * 9, 1, True),
+        ):
+            with self.subTest(answers=answers[0], calls=calls):
+                service = _service(ETHERSCAN_API_KEY_1="key")
+                service._get_json_bounded = AsyncMock(side_effect=answers)
+                with patch(
+                    "app.services.verification.ETHERSCAN_WINDOW_SECONDS", 0
+                ):
+                    if fails:
+                        with self.assertRaises(VerificationProviderError):
+                            await service._try_etherscan(1, ADDRESS)
+                    else:
+                        self.assertIsNone(
+                            await service._try_etherscan(1, ADDRESS)
+                        )
+                self.assertEqual(service._get_json_bounded.await_count, calls)
 
     async def test_sourcify_v2_payload_is_normalized(self):
         body = json.dumps(

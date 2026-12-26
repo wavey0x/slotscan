@@ -48,7 +48,11 @@ def get_layout_parser() -> LayoutParser:
 @lru_cache()
 def get_verification_http_client() -> httpx.AsyncClient:
     settings = get_settings()
-    return httpx.AsyncClient(timeout=settings.request_timeout_seconds)
+    # Opening a connection to Etherscan takes twice as long as using one.
+    return httpx.AsyncClient(
+        timeout=settings.request_timeout_seconds,
+        limits=httpx.Limits(max_keepalive_connections=20, keepalive_expiry=45),
+    )
 
 
 @lru_cache()

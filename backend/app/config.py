@@ -103,9 +103,18 @@ class Settings(BaseSettings):
         default=15 * 60,
         alias="NO_SOURCE_CACHE_TTL_SECONDS",
     )
-    max_parallel_verification_requests: int = Field(
+    max_parallel_sourcify_requests: int = Field(
         default=4,
-        alias="MAX_PARALLEL_VERIFICATION_REQUESTS",
+        alias="MAX_PARALLEL_SOURCIFY_REQUESTS",
+    )
+    # A stalled Sourcify must leave time to ask Etherscan instead.
+    sourcify_timeout_seconds: float = Field(
+        default=3,
+        alias="SOURCIFY_TIMEOUT_SECONDS",
+    )
+    etherscan_calls_per_second: int = Field(
+        default=3,
+        alias="ETHERSCAN_CALLS_PER_SECOND",
     )
     max_verification_response_bytes: int = Field(
         default=20 * 1024 * 1024,

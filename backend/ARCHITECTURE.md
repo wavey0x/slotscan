@@ -84,6 +84,9 @@ score, and is unavailable rather than partial when the analysis is incomplete.
   their behalf are resolved together, not in rounds.
 - Sourcify is asked before Etherscan. A contract that neither knew last time is
   asked about at both together, because only both answers can say so again.
+- Etherscan calls are paced to what the key allows, and a refused call is asked
+  again. Sourcify is left alone for a minute after it refuses one. A provider
+  that cannot answer makes a contract unknown, never unverified.
 - A typed storage query names the block hash its page was read at. The layouts
   behind recent pages stay in memory, so a query costs one storage read. A
   failed read drops the entry, because the block may have been reorganized.
