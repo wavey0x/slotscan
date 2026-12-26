@@ -71,6 +71,10 @@ class _Compilation:
 
 _ArtifactValue = TypeVar("_ArtifactValue")
 
+# The same input would most likely fail again, after as long a compile.
+FAILED_COMPILE_REST_SECONDS = 600
+MAX_REMEMBERED_FAILURES = 256
+
 
 def _limit_compiler_process(memory_limit_bytes: int, cpu_limit_seconds: int) -> None:
     """Apply hard resource limits in the compiler child process."""
@@ -157,6 +161,7 @@ class LayoutParser:
             self.settings.max_parallel_compilations
         )
         self._compilations: dict[str, _Compilation] = {}
+        self._failures: dict[str, tuple[float, str]] = {}
 
     async def close(self) -> None:
         """Stop the running compilers at shutdown."""
@@ -165,6 +170,21 @@ class LayoutParser:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self._compilations.clear()
+
+    def _remember_failure(self, fingerprint: str, reason: str) -> None:
+        self._failures.pop(fingerprint, None)
+        self._failures[fingerprint] = (
+            asyncio.get_running_loop().time() + FAILED_COMPILE_REST_SECONDS,
+            reason,
+        )
+        if len(self._failures) > MAX_REMEMBERED_FAILURES:
+            del self._failures[next(iter(self._failures))]
+
+    def _raise_recent_failure(self, fingerprint: str) -> None:
+        until, reason = self._failures.get(fingerprint, (0.0, ""))
+        if asyncio.get_running_loop().time() < until:
+            raise CompilationError(reason)
+        self._failures.pop(fingerprint, None)
 
     def _start_compilation(
         self,
@@ -191,6 +211,7 @@ class LayoutParser:
                     raise
                 except Exception as exc:
                     logger.info("Compilation %s failed: %s", fingerprint, exc)
+                    self._remember_failure(fingerprint, str(exc))
                     result.set_exception(exc)
                     result.exception()  # Every waiter may have left.
                     return
@@ -306,9 +327,10 @@ class LayoutParser:
                 cached = await read_cached()
                 if cached is not None:
                     return cached
-                compilation = self._compilations.get(
-                    fingerprint
-                ) or self._start_compilation(
+                compilation = self._compilations.get(fingerprint)
+            if compilation is None:
+                self._raise_recent_failure(fingerprint)
+                compilation = self._start_compilation(
                     fingerprint,
                     compile_valid_artifact,
                     compiler_artifact_repo.save_detached,

@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from eth_abi import encode
@@ -1186,17 +1187,20 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
         )
         resolver = VyperResolver(object(), Settings(), layout_parser=parser)
         resolver.namespace_parser.parse_vyper_storage = Mock(
-            side_effect=AssertionError("exact compiler layout must be preferred")
+            return_value=replace(
+                exact_layout,
+                variables=[replace(exact_layout.variables[0], slot=7)],
+            )
         )
 
         metadata = await resolver.resolve(1, ADDRESS, 123)
 
         parser.parse_vyper_with_artifact.assert_awaited_once()
-        resolver.namespace_parser.parse_vyper_storage.assert_not_called()
+        self.assertEqual(metadata.storage_layout.variables[0].slot, 0)
         self.assertEqual(metadata.storage_layout.variables[0].provenance, "compiler_layout")
         self.assertEqual(metadata.storage_layout.storage_scheme, SEQUENTIAL_STORAGE)
 
-    async def test_names_are_inferred_only_while_a_compile_runs(self):
+    async def test_names_are_inferred_without_a_compiled_layout(self):
         def vyper(version):
             return VerificationResult(
                 source="sourcify",
@@ -1215,12 +1219,14 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
             sources={"C.sol": "contract C { address owner; }"},
         )
         pending, failed = CompilationPendingError("running"), CompilationError("no")
-        for name, verification, error, inferred in (
-            ("vyper pending", vyper("0.3.0"), pending, True),
-            ("vyper failed", vyper("0.3.0"), failed, False),
+        # Nobody waits for a compile that only confirms the inferred slots.
+        for name, verification, error, inferred, wait in (
+            ("vyper pending", vyper("0.3.0"), pending, True, 0),
+            ("vyper failed", vyper("0.3.0"), failed, True, 0),
             # Vyper 0.4 modules cannot be placed from the entry source.
-            ("vyper modules", vyper("0.4.0"), pending, False),
-            ("solidity pending", solidity, pending, True),
+            ("vyper modules", vyper("0.4.0"), pending, False, 2.5),
+            ("solidity pending", solidity, pending, True, 2.5),
+            ("solidity failed", solidity, failed, True, 2.5),
         ):
             with self.subTest(name):
                 compile_layout = AsyncMock(side_effect=error)
@@ -1250,7 +1256,7 @@ class ResolverRegressionTests(unittest.IsolatedAsyncioTestCase):
                 # Neither answer is final, so the second request asks again.
                 self.assertEqual(compile_layout.await_count, 2)
                 self.assertEqual(
-                    compile_layout.await_args.kwargs["compile_wait_seconds"], 2.5
+                    compile_layout.await_args.kwargs["compile_wait_seconds"], wait
                 )
 
     async def test_waiting_for_a_compile_does_not_hold_up_a_transaction(self):

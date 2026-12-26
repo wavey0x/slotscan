@@ -65,6 +65,10 @@ score, and is unavailable rather than partial when the analysis is incomplete.
   remembered in memory by `(chain_id, code_address, code_hash)` because no block
   can change it. A restart rebuilds it from the stored sources and artifacts.
   Unverified code and layouts whose compile failed are never remembered.
+- Vyper before 0.4 assigns slots in source order, so a transaction shows the
+  layout read from the source at once, marked as inferred, while the compiler
+  confirms it. Other compiles are waited for, up to `COMPILE_WAIT_SECONDS`.
+  A failed compile is not started again for ten minutes.
 - An unverified contract may borrow a layout from a verified contract whose code
   hash is identical. The source cache finds those twins, and the layout is used
   only when compiling the source reproduces the deployed bytecode.

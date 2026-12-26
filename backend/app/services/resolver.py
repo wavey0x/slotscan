@@ -425,8 +425,24 @@ class ContractResolver:
             and not (parsed_layout and parsed_layout.variables)
         ):
             policy = vyper_storage_policy(verification.compiler_version)
-            infer_layout = not policy.compiler_layout_supported
+            inferred = None
+            is_compiled = False
+            # Vyper 0.4 spreads storage over modules, which the entry source
+            # alone cannot place.
+            if policy.version is None or policy.version < (0, 4, 0):
+                try:
+                    inferred = self.namespace_parser.parse_vyper_storage(
+                        verification.sources,
+                        verification.name or "",
+                        verification.compiler_version,
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to parse verified Vyper storage: {e}")
             if policy.compiler_layout_supported:
+                compile_wait = self.compile_wait_seconds
+                if inferred and compile_wait is not None:
+                    # The slots are known; the compiler confirms them later.
+                    compile_wait = 0
                 try:
                     parsed_layout, compiler_artifact = (
                         await self.layout_parser.parse_vyper_with_artifact(
@@ -441,15 +457,13 @@ class ContractResolver:
                             ),
                             compiler_settings=verification.compiler_settings,
                             compiler_artifact_repo=self.compiler_artifact_repo,
-                            compile_wait_seconds=self.compile_wait_seconds,
+                            compile_wait_seconds=compile_wait,
                         )
                     )
+                    is_compiled = True
                 except CompilationPendingError:
                     is_final = False
                     is_pending = True
-                    # Vyper 0.4 spreads storage over modules, which the entry
-                    # source alone cannot place.
-                    infer_layout = policy.version < (0, 4, 0)
                 except Exception as e:
                     is_final = False
                     logger.warning(
@@ -457,15 +471,8 @@ class ContractResolver:
                         verification.compiler_version,
                         e,
                     )
-            if infer_layout:
-                try:
-                    parsed_layout = self.namespace_parser.parse_vyper_storage(
-                        verification.sources,
-                        verification.name or "",
-                        verification.compiler_version,
-                    )
-                except Exception as e:
-                    logger.warning(f"Failed to parse verified Vyper storage: {e}")
+            if inferred and not is_compiled:
+                parsed_layout = inferred
 
         has_exact_compiler_layout = bool(
             compiler_artifact

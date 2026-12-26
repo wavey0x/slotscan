@@ -247,23 +247,35 @@ class CompilerArtifactCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(repo.save_count, 1)
         self.assertEqual(repo.rows[artifact.fingerprint].compiler_output, _solidity_output())
 
-    async def test_failed_compilation_is_not_cached_and_releases_lock(self):
+    async def test_a_failed_compile_is_not_stored_and_rests_before_a_retry(self):
         parser = LayoutParser()
         repo = _MemoryArtifactRepository()
         parser._compile_with_layout = AsyncMock(
             side_effect=CompilationError("compiler failed")
         )
 
-        for _ in range(2):
+        async def fails():
+            # Even a request that does not wait learns of the failure, so a
+            # compile that cannot succeed never looks as if it were running.
             with self.assertRaisesRegex(CompilationError, "compiler failed"):
                 await parser.parse_with_artifact(
                     "C",
                     {"C.sol": "contract C {}"},
                     "0.8.30",
                     compiler_artifact_repo=repo,
+                    compile_wait_seconds=wait,
                 )
 
-        self.assertEqual(parser._compile_with_layout.await_count, 2)
+        for wait in (None, None, 0):
+            await fails()
+        self.assertEqual(parser._compile_with_layout.await_count, 1)
+
+        wait = None
+        with patch("app.services.layout.FAILED_COMPILE_REST_SECONDS", 0):
+            parser._failures.clear()
+            await fails()
+            await fails()
+        self.assertEqual(parser._compile_with_layout.await_count, 3)
         self.assertEqual(repo.rows, {})
         self.assertEqual(repo.save_count, 0)
         self.assertEqual(parser._compilations, {})
