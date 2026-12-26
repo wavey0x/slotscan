@@ -986,6 +986,44 @@ test('a packed word rewritten as it was takes one quiet line', async ({ page }) 
   await expect(row.getByTestId('value-unchanged')).toHaveAccessibleName('No change');
 });
 
+test('numbers show every digit where they fit and the short form where they do not', async ({ page }) => {
+  const before = '19568124398774981141467060';
+  const after = '215249368386524792561737663';
+  const max = ((BigInt(1) << BigInt(256)) - BigInt(1)).toString();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openReport(page, [namedContract('EToken', '66', [
+    scalar('balance', 1, 1, before, after),
+    scalar('debt', 2, 2, `1${'0'.repeat(29)}`, `1${'0'.repeat(30)}`),
+    scalar('allowance', 3, 3, '0', max),
+  ])]);
+  const values = (name: string) => writeRow(page, name).getByTestId('compact-value');
+  const shown = { useInnerText: true };
+
+  await expect(values('balance')).toHaveText([before, after], shown);
+  await expect(values('debt')).toHaveText([`1${'0'.repeat(29)}`, '1e30'], shown);
+  await expect(values('allowance')).toHaveText(['0', 'max uint256'], shown);
+  // Both columns hold thirty digits without cutting any off.
+  expect(await values('debt').first().evaluate((element) => {
+    const text = element.querySelector('.truncate')!;
+    return text.scrollWidth <= text.clientWidth;
+  })).toBe(true);
+
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await expect(values('balance')).toHaveText(['1.9568e25', '2.1524e26'], shown);
+
+  // The opened history has a whole line, so a phone shows the value in full too.
+  await page.setViewportSize({ width: 402, height: 844 });
+  await expect(values('balance')).toHaveText(['1.9568e25', '2.1524e26'], shown);
+  await page.getByRole('button', { name: 'Show details for write 1' }).click();
+  const write = page.getByTestId('slot-write');
+  const numbers = write.getByTestId('compact-value');
+  await expect(numbers).toHaveText([after, '1.9568e26'], shown);
+  expect((await write.boundingBox())?.height).toBeLessThan(24);
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expect(numbers).toHaveText(['2.1524e26', '1.9568e26'], shown);
+  expect((await write.boundingBox())?.height).toBeLessThan(24);
+});
+
 test('a huge change stays on one line of a phone and opens to its exact amount', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   const grown = scalar('owed', 1, 1, '7', `2${'0'.repeat(34)}7`);

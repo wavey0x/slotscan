@@ -5,8 +5,10 @@ export type StorageValueMode = 'decoded' | 'hex';
 export interface StorageValuePresentation {
   /** One-line text that fits every viewport. */
   display: string;
-  /** Digit groups of an integer that a wide cell can show in full. */
+  /** Digit groups of an integer short enough to show in full where there is room. */
   digits: string[] | null;
+  /** Viewport from which a value cell has that room. */
+  digitsFrom: 'lg' | 'xl';
   /** Complete value, used for disclosure and copying. */
   full: string;
   isInteger: boolean;
@@ -18,8 +20,11 @@ const LONG_TEXT_LENGTH = 48;
 const GROUPED_DIGITS = 11;
 /** Integers at least this long use exponent form where space is tight. */
 const COMPACT_DIGITS = 16;
-/** Longest integer a wide value cell can hold. */
-const WIDE_DIGITS = 22;
+/** Longest integers the value cells of a laptop and of a desktop can hold. */
+const LAPTOP_DIGITS = 22;
+const DESKTOP_DIGITS = 30;
+/** By far the most common huge value: an unlimited approval. */
+const MAX_UINT256 = ((BigInt(1) << BigInt(256)) - BigInt(1)).toString();
 
 function compactText(value: string): string {
   if (/^0x[a-fA-F0-9]{16,}$/.test(value)) return truncateHash(value, 6);
@@ -104,14 +109,15 @@ export function deriveStorageValue({
     ? encoded
     : serializeDecodedValue(decoded, encoded);
   if (full === null) {
-    return { display: missing, digits: null, full: missing, isInteger: false, isMissing: true };
+    return { display: missing, digits: null, digitsFrom: 'lg', full: missing, isInteger: false, isMissing: true };
   }
 
   if (mode === 'decoded' && /^-?\d+$/.test(full)) {
     const length = full.replace(/^-/, '').length;
     return {
-      display: length >= COMPACT_DIGITS ? exponentForm(full) : full,
-      digits: length <= WIDE_DIGITS ? digitGroups(full) : null,
+      display: full === MAX_UINT256 ? 'max uint256' : length >= COMPACT_DIGITS ? exponentForm(full) : full,
+      digits: length <= DESKTOP_DIGITS ? digitGroups(full) : null,
+      digitsFrom: length <= LAPTOP_DIGITS ? 'lg' : 'xl',
       full,
       isInteger: true,
       isMissing: false,
@@ -121,6 +127,7 @@ export function deriveStorageValue({
   return {
     display: full === '' ? '""' : isAddress(full) ? full : compactText(full),
     digits: null,
+    digitsFrom: 'lg',
     full,
     isInteger: false,
     isMissing: false,

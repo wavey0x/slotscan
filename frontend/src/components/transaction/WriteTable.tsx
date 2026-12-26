@@ -143,7 +143,8 @@ function ValueCells({ row, field, chain, showHex, reverted }: {
               data-testid="hidden-difference"
               className={cn(
                 'shrink-0 whitespace-nowrap text-xs text-gray-400',
-                before.digits && after.digits && 'lg:hidden',
+                before.digits && after.digits
+                  && ([before, after].some(({ digitsFrom }) => digitsFrom === 'xl') ? 'xl:hidden' : 'lg:hidden'),
               )}
             >
               {difference}
@@ -362,12 +363,12 @@ export function WriteTable({
       <thead role="rowgroup" className="hidden sm:table-header-group">
         <tr role="row">
           <th role="columnheader" className={cn(headClass, 'w-12 text-right')}>#</th>
-          <th role="columnheader" className={cn(headClass, 'w-[150px] lg:w-[200px]')}>Contract</th>
+          <th role="columnheader" className={cn(headClass, 'w-[150px] lg:w-[200px] xl:w-[168px]')}>Contract</th>
           <th role="columnheader" className={headClass}>Variable</th>
-          <th role="columnheader" className={cn(headClass, 'w-[132px] lg:w-[206px]')}>Before</th>
+          <th role="columnheader" className={cn(headClass, 'w-[132px] lg:w-[206px] xl:w-[272px]')}>Before</th>
           <th role="columnheader" className={cn(headClass, 'w-5 px-0')}><span className="sr-only">Change</span></th>
-          <th role="columnheader" className={cn(headClass, 'w-[150px] lg:w-[214px]')}>After</th>
-          <th role="columnheader" className={cn(headClass, wideCellClass, 'w-0 lg:w-[72px]')}>
+          <th role="columnheader" className={cn(headClass, 'w-[150px] lg:w-[214px] xl:w-[272px]')}>After</th>
+          <th role="columnheader" className={cn(headClass, wideCellClass, 'w-0 lg:w-[72px] xl:w-[60px]')}>
             <span className="max-lg:hidden">{view === 'order' ? 'Write' : 'Writes'}</span>
           </th>
           <th role="columnheader" className={cn(headClass, wideCellClass, 'w-0 lg:w-[96px]')}>

@@ -18,15 +18,22 @@ function DigitGroups({ groups }: { groups: string[] }) {
   );
 }
 
-/** Wide cells get every digit; narrow ones the compact form. */
-function integerDisplay({ display, digits, full }: StorageValuePresentation): ReactNode {
+/** Every digit where they fit, the compact form where they do not. */
+function integerDisplay(
+  { display, digits, digitsFrom, full }: StorageValuePresentation,
+  fits: boolean | undefined,
+): ReactNode {
   if (!digits) return display;
   const grouped = <DigitGroups groups={digits} />;
-  if (display === full) return grouped;
+  if (display === full || fits) return grouped;
+  if (fits === false) return display;
+  const [wide, narrow] = digitsFrom === 'lg'
+    ? ['hidden lg:inline', 'lg:hidden']
+    : ['hidden xl:inline', 'xl:hidden'];
   return (
     <>
-      <span className="hidden lg:inline">{grouped}</span>
-      <span className="lg:hidden">{display}</span>
+      <span className={wide}>{grouped}</span>
+      <span className={narrow}>{display}</span>
     </>
   );
 }
@@ -44,6 +51,7 @@ export function CompactValue({
   copyLabel = 'Copy value',
   className,
   fullAddress = false,
+  digitsFit,
   hoverOnly = false,
 }: {
   decoded: unknown;
@@ -55,6 +63,8 @@ export function CompactValue({
   className?: string;
   /** Show all 42 characters of an address where the viewport has room. */
   fullAddress?: boolean;
+  /** Whether every digit fits, when the caller knows better than the viewport. */
+  digitsFit?: boolean;
   hoverOnly?: boolean;
 }) {
   const addressLabel = useAddressLabel();
@@ -72,7 +82,7 @@ export function CompactValue({
             <span className="hidden md:inline">{address}</span>
             <span className="md:hidden">{label}</span>
           </>
-        ) : isInteger ? integerDisplay(presentation) : label}
+        ) : isInteger ? integerDisplay(presentation, digitsFit) : label}
         displayText={label}
         value={full}
         href={hoverOnly ? undefined : explorerUrl}
