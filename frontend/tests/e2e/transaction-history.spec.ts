@@ -738,7 +738,7 @@ test('writes follow execution order, and one contract in a row forms a run', asy
   await expect(rows).toHaveCount(4);
   await expect(rows.getByTestId('write-variable')).toHaveText(['total', 'fee', 'supply', 'total']);
   await expect(rows.getByRole('button')).toHaveText(['1', '2', '3', '4']);
-  await expect(rows.getByTestId('write-count')).toHaveText(['1 of 2', '', '', '2 of 2']);
+  await expect(rows.getByTestId('write-count')).toHaveText(['1/2', '', '', '2/2']);
   await expect(page.getByTestId('write-group')).toHaveCount(3);
 
   await page.getByRole('button', { name: 'By contract' }).click();
@@ -862,8 +862,8 @@ test('one changed packed member takes one line and keeps its history in the deta
   const writes = detail.getByTestId('slot-write');
   await expect(writes).toHaveCount(2);
   await expect(writes.first()).toContainText('claimed');
-  await expect(writes.first().getByTestId('value-difference')).toHaveText('+2000000000000000000');
-  await expect(writes.first()).toContainText('step 1044');
+  await expect(writes.first().getByTestId('value-difference')).toHaveText(/^\+\s*2000000000000000000$/, { useInnerText: true });
+  await expect(writes.first().getByTitle('Trace step 1044')).toHaveText('1');
   await expect(detail.getByTestId('byte-word')).toHaveCount(2);
   await detail.getByRole('button', { name: 'Copy new word' }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(`0x${'01'.repeat(32)}`);
@@ -957,7 +957,8 @@ test('a named value that held still does not pass for a change', async ({ page }
 
   const row = page.getByTestId('write-row');
   await expect(row.getByTestId('value-before')).toHaveText('7');
-  await expect(row.getByTestId('value-unchanged')).toHaveText('other bytes changed');
+  await expect(row.getByTestId('value-after')).toHaveText('other bytes changed');
+  await expect(row.getByTestId('value-unchanged')).toHaveCount(0);
   await expect(row.getByTestId('value-arrow')).toHaveCount(0);
 });
 
@@ -968,13 +969,38 @@ test('a packed word rewritten as it was takes one quiet line', async ({ page }) 
   await expect(row.getByTestId('write-variable')).toContainText('poolInfo[570]');
   await expect(row.getByTestId('write-variable')).toContainText('packed');
   await expect(row.getByTestId('write-variable')).not.toContainText('[+4]');
-  await expect(row.getByTestId('value-before')).toHaveText('2 fields');
-  await expect(row.getByTestId('value-unchanged')).toHaveText('no change');
+  await expect(row.getByTestId('value-before')).toHaveText('');
+  await expect(row.getByTestId('value-unchanged')).toHaveAccessibleName('No change');
+  await expect(row.getByTestId('value-arrow')).toHaveCount(0);
   await expect(page.getByTestId('write-row-field')).toHaveCount(0);
+
+  // A phone needs no second line for it, but still says so to a screen reader.
+  const height = async () => (await row.boundingBox())?.height;
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await height()).toBeLessThan(32);
+  await expect(row.getByRole('img', { name: 'No change' })).toHaveCount(1);
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   await page.getByRole('button', { name: 'Hex' }).click();
   await expect(row.getByTestId('value-before')).toContainText('0x');
-  await expect(row.getByTestId('value-unchanged')).toHaveText('no change');
+  await expect(row.getByTestId('value-unchanged')).toHaveAccessibleName('No change');
+});
+
+test('a huge change stays on one line of a phone and opens to its exact amount', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const grown = scalar('owed', 1, 1, '7', `2${'0'.repeat(34)}7`);
+  await openReport(page, [namedContract('EToken', '66', [grown])]);
+  await page.getByRole('button', { name: 'Show details for write 1' }).click();
+
+  const write = page.getByTestId('slot-write');
+  expect((await write.boundingBox())?.height).toBeLessThan(24);
+  const difference = write.getByTestId('value-difference');
+  await expect(difference).toHaveText(/^\+\s*2e35$/, { useInnerText: true });
+  expect(await pageOverflow(page)).toEqual([]);
+
+  await difference.getByTestId('compact-value').click();
+  await expect(page.getByRole('dialog')).toHaveText(`2${'0'.repeat(35)}`);
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Copy difference' })).toBeVisible();
 });
 
 test('both views share the identity and part number of a long string', async ({ page }) => {
@@ -1089,7 +1115,7 @@ test('the detail copies each key and names the code that wrote', async ({ page }
   // Anywhere on the row opens the detail, not only the number.
   await row.getByTestId('write-variable').click();
   const detail = page.getByTestId('slot-detail');
-  await expect(detail.getByTestId('value-difference')).toHaveText('+20680000000000000000');
+  await expect(detail.getByTestId('value-difference')).toHaveText(/^\+\s*2\.068e19$/, { useInnerText: true });
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
   await detail.getByRole('button', { name: 'Copy mapping key 0xe538…aaf0' }).click();
   await expect.poll(clipboard).toBe(account);
@@ -1217,8 +1243,8 @@ test('every write of a restored slot stays visible', async ({ page }) => {
   await expect(page.getByRole('heading', { name: '0x7fe79d06…ae2b7cac' })).toBeVisible();
   await expect(page.getByTestId('transaction-summary')).toHaveText('5 writes to 4 slots in 1 contract');
   await expect(page.getByTestId('write-row')).toHaveCount(5);
-  await expect(page.getByTestId('write-count').getByText('1 of 2')).toBeVisible();
-  await expect(page.getByTestId('write-count').getByText('2 of 2')).toBeVisible();
+  await expect(page.getByTestId('write-count').getByText('1/2')).toBeVisible();
+  await expect(page.getByTestId('write-count').getByText('2/2')).toBeVisible();
 
   await page.getByRole('button', { name: 'By contract' }).click();
   await expect(page.getByTestId('write-row')).toHaveCount(4);
@@ -1259,7 +1285,7 @@ test('verified sources recover proxy, namespace, legacy, and Vyper variable name
   await filter.fill('nonreentrant.lock');
   await expect(variables.first()).toHaveText('nonreentrant.lock');
   // The lock ends where it started.
-  await expect(page.getByTestId('value-unchanged').first()).toHaveText('no change');
+  await expect(page.getByTestId('value-unchanged').first()).toBeVisible();
 
   await filter.fill('current_debt');
   await expect(variables.filter({ hasText: /\.current_debt$/ })).toHaveCount(2);

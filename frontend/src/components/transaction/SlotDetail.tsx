@@ -1,11 +1,12 @@
 import { ReactNode } from 'react';
 import { ByteWord, byteRangeLabel } from '@/components/ui/ByteWord';
-import { CompactValue, DigitGroups } from '@/components/ui/CompactValue';
+import { CompactValue } from '@/components/ui/CompactValue';
 import { CopyButton } from '@/components/ui/CopyButton';
 import { FullStoragePath } from '@/components/ui/StoragePath';
 import { FullAddress, writtenBy } from '@/components/transaction/ContractCell';
+import { Unchanged } from '@/components/transaction/Unchanged';
 import { deriveStorageIdentity, storageIdentityMetadata } from '@/lib/storage-identity';
-import { digitGroups, integerValue } from '@/lib/storage-value';
+import { integerValue } from '@/lib/storage-value';
 import { FieldChange, StorageWrite, WriteRow, writeFields } from '@/lib/transaction-view';
 import type { ContractHistoryResponse } from '@/lib/types';
 import { cn, truncateAddress, truncateHash } from '@/lib/utils';
@@ -20,17 +21,21 @@ function Entry({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** How far an integer moved. */
-function Difference({ field, write }: { field: FieldChange; write: StorageWrite }) {
+function Difference({ field, write, chain }: { field: FieldChange; write: StorageWrite; chain: string }) {
   const { event } = write;
   const before = integerValue(field.before, field.member ? null : event.before.value_encoded);
   const after = integerValue(field.after, field.member ? null : event.after.value_encoded);
   if (before === null || after === null || before === after) return null;
   const difference = after - before;
-  const negative = difference < BigInt(0);
   return (
-    <span className="whitespace-nowrap text-gray-400" data-testid="value-difference">
-      {negative ? '−' : '+'}
-      <DigitGroups groups={digitGroups((negative ? -difference : difference).toString(), 5)} />
+    <span className="ml-auto flex text-gray-400" data-testid="value-difference">
+      {difference > BigInt(0) && '+'}
+      <CompactValue
+        decoded={difference.toString()}
+        chainId={chain}
+        copyLabel="Copy difference"
+        className="text-gray-400"
+      />
     </span>
   );
 }
@@ -49,43 +54,36 @@ function WriteLine({
   const { event, slot, number, index } = write;
   return (
     <li
-      className="grid grid-cols-[1.75rem_minmax(0,1fr)_auto] gap-x-3 font-mono text-xs"
+      className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3 font-mono text-xs"
       data-testid="slot-write"
       aria-current={current || undefined}
     >
-      <span className={cn('text-right', current ? 'text-gray-900' : 'text-gray-400')}>
+      <span
+        className={cn('text-right', current ? 'text-gray-900' : 'text-gray-400')}
+        title={event.step === null ? undefined : `Trace step ${event.step}`}
+      >
         {showNumber ? number : index + 1}
       </span>
       <span className="min-w-0 space-y-0.5">
         {writeFields(slot, event).map((field, position) => (
-          <span key={field.member?.name ?? position} className="flex min-w-0 flex-wrap gap-x-3">
+          <span key={field.member?.name ?? position} className="flex min-w-0 flex-wrap items-baseline gap-x-3">
             {field.member && <span className="text-gray-500">{field.member.name}</span>}
-            {field.memberCount ? (
-              <span className="font-sans text-gray-500">{field.memberCount} fields</span>
-            ) : (
+            {!field.isWholeWord && (
               <CompactValue
                 decoded={field.after}
                 encoded={field.member ? null : event.after.value_encoded}
                 chainId={chain}
-                hoverOnly
               />
             )}
-            {field.unchanged || field.otherBytes ? (
-              <span className="font-sans text-gray-400">
-                {field.unchanged ? 'no change' : 'other bytes changed'}
-              </span>
-            ) : <Difference field={field} write={write} />}
+            {field.unchanged && <Unchanged />}
+            {field.otherBytes && <span className="font-sans text-gray-400">other bytes changed</span>}
             {event.frame_outcome === 'reverted' && position === 0 && (
               <span className="font-sans text-amber-700 dark:text-amber-400">reverted</span>
             )}
+            <Difference field={field} write={write} chain={chain} />
           </span>
         ))}
       </span>
-      {event.step !== null && (
-        <span className="whitespace-nowrap text-2xs text-gray-400">
-          <span className="font-sans">step</span> {event.step}
-        </span>
-      )}
     </li>
   );
 }

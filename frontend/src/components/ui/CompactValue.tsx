@@ -8,7 +8,7 @@ import type { StorageValueMode, StorageValuePresentation } from '@/lib/storage-v
 import { getAddressExplorerUrl } from '@/lib/constants';
 import { cn, isAddress } from '@/lib/utils';
 
-export function DigitGroups({ groups }: { groups: string[] }) {
+function DigitGroups({ groups }: { groups: string[] }) {
   return (
     <>
       {groups.map((group, index) => (

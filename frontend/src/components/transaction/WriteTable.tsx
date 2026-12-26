@@ -14,6 +14,7 @@ import {
   hasContractNote,
 } from '@/components/transaction/ContractCell';
 import { SlotDetail } from '@/components/transaction/SlotDetail';
+import { Unchanged } from '@/components/transaction/Unchanged';
 import { deriveStorageIdentity, storageIdentityMetadata } from '@/lib/storage-identity';
 import { formatStorageLocation } from '@/lib/storage-location';
 import { deriveStorageValue, hiddenDifference } from '@/lib/storage-value';
@@ -110,9 +111,7 @@ function ValueCells({ row, field, chain, showHex, reverted }: {
   return (
     <>
       <td role="cell" className={cn(cellClass, 'col-start-2 row-start-2')} data-testid="value-before">
-        {field.memberCount ? (
-          <span className="text-gray-400">{field.memberCount} fields</span>
-        ) : (
+        {!field.isWholeWord && (
           <CompactValue
             {...shared}
             decoded={field.before}
@@ -123,15 +122,14 @@ function ValueCells({ row, field, chain, showHex, reverted }: {
         )}
       </td>
       <td role="cell" className={cn(cellClass, 'col-start-3 row-start-2 text-gray-400 sm:px-0')}>
+        {/* A phone has no empty column to explain: a dimmed name without an arrow says it. */}
+        {field.unchanged && <span className="max-sm:sr-only"><Unchanged /></span>}
         {!isStill && <span aria-hidden="true" data-testid="value-arrow">→</span>}
       </td>
-      <td role="cell" className={cn(cellClass, 'col-span-2 col-start-4 row-start-2')} data-testid="value-after">
+      <td role="cell" className={cn(cellClass, 'row-start-2', field.isWholeWord ? 'col-span-4 col-start-2' : 'col-span-2 col-start-4')} data-testid="value-after">
         <span className="flex min-w-0 items-baseline gap-2">
-          {isStill ? (
-            <span className="whitespace-nowrap text-gray-400" data-testid="value-unchanged">
-              {field.unchanged ? 'no change' : 'other bytes changed'}
-            </span>
-          ) : (
+          {field.otherBytes && <span className="whitespace-nowrap text-gray-400">other bytes changed</span>}
+          {!isStill && (
             <CompactValue
               {...shared}
               decoded={field.after}
@@ -192,7 +190,10 @@ function WriteRowLines({
   const location = formatStorageLocation({ slot: slot.slot });
   const writeCount = Math.max(writes.length, slot.changes.length);
   const writeLabel = writeCount < 2 ? null
-    : row.write ? `${row.write.index + 1} of ${writeCount}` : `×${writeCount}`;
+    : row.write ? `${row.write.index + 1}/${writeCount}` : `×${writeCount}`;
+  const writeTitle = row.write
+    ? `Write ${row.write.index + 1} of ${writeCount} to this slot`
+    : `${writeCount} writes to this slot`;
   const toggle = () => setExpanded((open) => !open);
 
   return (
@@ -248,7 +249,7 @@ function WriteRowLines({
             data-testid="write-count"
             className={cn(cellClass, wideCellClass, 'col-start-5 row-start-1 whitespace-nowrap font-mono text-2xs text-gray-400')}
           >
-            {line === 0 && <span className="sm:max-lg:hidden">{writeLabel}</span>}
+            {line === 0 && writeLabel && <span title={writeTitle} className="sm:max-lg:hidden">{writeLabel}</span>}
           </td>
           <td role="cell" className={cn(cellClass, wideCellClass, 'hidden')} data-testid="write-slot">
             {line === 0 && (

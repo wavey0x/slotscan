@@ -30,8 +30,8 @@ export interface FieldChange {
   unchanged: boolean;
   /** The named value held still while the rest of its word moved. */
   otherBytes?: boolean;
-  /** Members of a packed word that was rewritten as it was. */
-  memberCount?: number;
+  /** Stands for a packed word none of whose members moved, so has no value itself. */
+  isWholeWord?: boolean;
 }
 
 export interface WriteRow {
@@ -108,7 +108,7 @@ function fieldChanges(slot: SlotSource, before: ValueSide, after: ValueSide, unc
     const changed = members.filter((field) => !field.unchanged);
     if (changed.length > 0) return changed;
     return members.length === 1 ? members : [{
-      member: null, before: null, after: null, unchanged, otherBytes: !unchanged, memberCount: members.length,
+      member: null, before: null, after: null, unchanged, otherBytes: !unchanged, isWholeWord: true,
     }];
   }
   return [{

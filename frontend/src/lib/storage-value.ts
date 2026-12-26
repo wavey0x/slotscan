@@ -29,9 +29,9 @@ function compactText(value: string): string {
 }
 
 /** Split an integer into three-digit groups, keeping its sign on the first. */
-export function digitGroups(value: string, minimumDigits = GROUPED_DIGITS): string[] {
+export function digitGroups(value: string): string[] {
   const digits = value.replace(/^-/, '');
-  if (digits.length < minimumDigits) return [value];
+  if (digits.length < GROUPED_DIGITS) return [value];
   const groups = digits.split(/(?=(?:\d{3})+$)/);
   return value.startsWith('-') ? [`-${groups[0]}`, ...groups.slice(1)] : groups;
 }
