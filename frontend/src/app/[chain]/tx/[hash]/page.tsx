@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { PageFrame } from '@/components/layout/PageFrame';
 import { TransactionStorageExplorer } from '@/components/transaction/TransactionStorageExplorer';
+import { preloadData, transactionHistoryUrl } from '@/lib/apiUrls';
 import { truncateHash } from '@/lib/utils';
 
 interface TransactionPageProps {
@@ -14,6 +15,7 @@ export async function generateMetadata({ params }: TransactionPageProps): Promis
 
 export default async function TransactionPage({ params }: TransactionPageProps) {
   const { chain, hash } = await params;
+  preloadData(transactionHistoryUrl(chain, hash));
   return (
     <PageFrame>
       <TransactionStorageExplorer chain={chain} txHash={hash} />

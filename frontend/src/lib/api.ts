@@ -6,8 +6,7 @@ import type {
   StorageViewResponse,
   TransactionStorageHistoryResponse,
 } from './types';
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/slotscan';
+import { API_BASE, storageViewUrl, transactionHistoryUrl } from './apiUrls';
 
 const API_TIMEOUT_MS = 120_000;
 
@@ -59,9 +58,7 @@ export async function fetchStorageView(
   address: string,
   selector: string = 'latest'
 ): Promise<StorageViewResponse> {
-  const params = new URLSearchParams();
-  params.set('block', selector);
-  return fetchAPI(`${API_BASE}/contracts/${chainId}/${address}/storage-view?${params}`);
+  return fetchAPI(storageViewUrl(chainId, address, selector));
 }
 
 export async function queryStorage(
@@ -95,7 +92,5 @@ export async function fetchTransactionStorageHistory(
   txHash: string,
   includeGlobalOrder = true
 ): Promise<TransactionStorageHistoryResponse> {
-  const params = new URLSearchParams();
-  params.set('include_global_order', String(includeGlobalOrder));
-  return fetchAPI(`${API_BASE}/tx/${chainId}/${txHash}?${params}`);
+  return fetchAPI(transactionHistoryUrl(chainId, txHash, includeGlobalOrder));
 }

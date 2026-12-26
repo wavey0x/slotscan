@@ -1,8 +1,10 @@
 import type { Metadata } from 'next';
 import { Geist, JetBrains_Mono } from 'next/font/google';
+import { preconnect } from 'react-dom';
 import './globals.css';
 import { Providers } from './providers';
 import { Header } from '@/components/layout/Header';
+import { API_BASE } from '@/lib/apiUrls';
 
 const sans = Geist({
   subsets: ['latin'],
@@ -47,6 +49,8 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  // Every page asks the API for something, so have the connection ready.
+  preconnect(new URL(API_BASE).origin, { crossOrigin: 'anonymous' });
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable}`} suppressHydrationWarning>
       <head>
