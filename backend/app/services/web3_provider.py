@@ -348,6 +348,9 @@ class Web3Provider:
         # avoids web3.py 7.14's async name middleware treating an EIP-1898
         # block-identifier object as an address-bearing ABI mapping.
         w3.middleware_onion.remove("ens_name_to_address")
+        # It asks for the chain ID before every eth_call, to check transactions
+        # that name one. Calls made here never do.
+        w3.middleware_onion.remove("validation")
         w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
         return w3
 

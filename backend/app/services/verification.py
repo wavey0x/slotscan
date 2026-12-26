@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import json
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 
 import httpx
@@ -66,6 +68,14 @@ def _vyper_compilation_target(
     return {filename: contract_name or filename.rsplit("/", 1)[-1][:-3]}
 
 
+@dataclass(frozen=True)
+class _CachedAnswer:
+    result: VerificationResult | None = None
+    is_usable: bool = False
+    # The stored answer is too old to use, but it says what to expect.
+    was_unverified: bool = False
+
+
 class VerificationService:
     """Resolve normalized provider data once per exact runtime-code identity."""
 
@@ -93,9 +103,9 @@ class VerificationService:
     ) -> VerificationResult | None:
         """Return a cached result or coalesce one provider lookup for the key."""
         key = (chain_id, code_address.lower(), code_hash.lower())
-        cached, usable = await self._read_cache(key, cache_repo)
-        if usable:
-            return cached
+        cached = await self._read_cache(key, cache_repo)
+        if cached.is_usable:
+            return cached.result
 
         in_flight = self._in_flight.get(key)
         if in_flight is not None:
@@ -134,13 +144,18 @@ class VerificationService:
         key: SourceIdentity,
         cache_repo: SourceCacheRepository,
     ) -> VerificationResult | None:
-        cached, usable = await self._read_cache(key, cache_repo)
-        if usable:
-            return cached
+        cached = await self._read_cache(key, cache_repo)
+        if cached.is_usable:
+            return cached.result
 
         chain_id, code_address, code_hash = key
         async with self._provider_semaphore:
-            result = await self._fetch_verification(chain_id, code_address)
+            fetch = (
+                self._recheck_unverified
+                if cached.was_unverified
+                else self._fetch_verification
+            )
+            result = await fetch(chain_id, code_address)
 
         if result is not None:
             await cache_repo.save_verified(
@@ -177,11 +192,11 @@ class VerificationService:
         self,
         key: SourceIdentity,
         cache_repo: SourceCacheRepository,
-    ) -> tuple[VerificationResult | None, bool]:
+    ) -> _CachedAnswer:
         chain_id, code_address, code_hash = key
         row = await cache_repo.get(chain_id, code_address, code_hash)
         if row is None:
-            return None, False
+            return _CachedAnswer()
         if row.status == "verified":
             if not isinstance(row.result, dict):
                 raise ValueError("verified source cache entry has no result")
@@ -201,7 +216,7 @@ class VerificationService:
                     result.compiler_settings,
                     result.sources,
                 )
-            return result, True
+            return _CachedAnswer(result, is_usable=True)
         if row.status == "not_found" and self._negative_is_fresh(row.checked_at):
             logger.info(
                 "verification cache hit",
@@ -212,7 +227,7 @@ class VerificationService:
                     "code_hash": code_hash,
                 },
             )
-            return None, True
+            return _CachedAnswer(is_usable=True)
         if row.status == "not_found":
             logger.info(
                 "verification cache expired",
@@ -223,7 +238,7 @@ class VerificationService:
                     "code_hash": code_hash,
                 },
             )
-            return None, False
+            return _CachedAnswer(was_unverified=True)
         raise ValueError(f"unknown source cache status: {row.status}")
 
     def _negative_is_fresh(self, checked_at: datetime) -> bool:
@@ -235,21 +250,45 @@ class VerificationService:
         chain_id: int,
         address: str,
     ) -> VerificationResult | None:
+        """Ask Sourcify, and Etherscan only if Sourcify has nothing."""
+        return await self._first_verified(
+            lambda: self._try_sourcify(chain_id, address),
+            lambda: self._try_etherscan(chain_id, address),
+        )
+
+    async def _recheck_unverified(
+        self,
+        chain_id: int,
+        address: str,
+    ) -> VerificationResult | None:
+        """Ask both at once about a contract that neither knew last time.
+
+        It is probably still unverified, which takes both answers to say.
+        """
+        sourcify = asyncio.create_task(self._try_sourcify(chain_id, address))
+        etherscan = asyncio.create_task(self._try_etherscan(chain_id, address))
+        # Nobody reads the second answer when the first one settles it.
+        etherscan.add_done_callback(lambda done: done.cancelled() or done.exception())
+        try:
+            return await self._first_verified(lambda: sourcify, lambda: etherscan)
+        finally:
+            sourcify.cancel()
+            etherscan.cancel()
+
+    @staticmethod
+    async def _first_verified(
+        *providers: Callable[[], Awaitable[VerificationResult | None]],
+    ) -> VerificationResult | None:
+        """Return the first match. A failed provider matters only without one."""
         failures: list[str] = []
-        try:
-            sourcify_result = await self._try_sourcify(chain_id, address)
-            if sourcify_result:
-                return sourcify_result
-        except VerificationProviderError as exc:
-            failures.extend(exc.errors)
-
-        try:
-            etherscan_result = await self._try_etherscan(chain_id, address)
-            if etherscan_result:
-                return etherscan_result
-        except VerificationProviderError as exc:
-            failures.extend(exc.errors)
-
+        for ask in providers:
+            try:
+                result = await ask()
+            except VerificationProviderError as exc:
+                failures.extend(exc.errors)
+            else:
+                if result:
+                    return result
         if failures:
             raise VerificationProviderError(failures)
         return None

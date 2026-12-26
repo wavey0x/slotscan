@@ -143,11 +143,20 @@ class VerificationServiceTests(unittest.IsolatedAsyncioTestCase):
             checked_at=datetime.utcnow() - timedelta(seconds=901),
         )
         service = _service(NO_SOURCE_CACHE_TTL_SECONDS=900)
-        service._fetch_verification = AsyncMock(return_value=None)
+        asked = []
+        everyone = asyncio.Event()
+
+        async def ask(chain_id, address):
+            asked.append((chain_id, address))
+            if len(asked) == 2:
+                everyone.set()
+            await asyncio.wait_for(everyone.wait(), 1)  # Neither waits in turn.
+
+        service._try_sourcify = service._try_etherscan = ask
 
         self.assertIsNone(await service.resolve(1, ADDRESS, HASH_A, repo))
 
-        service._fetch_verification.assert_awaited_once_with(1, ADDRESS)
+        self.assertEqual(asked, [(1, ADDRESS)] * 2)
         self.assertEqual(repo.not_found_writes, [(1, ADDRESS, HASH_A)])
 
     async def test_concurrent_cold_requests_share_one_lookup(self):
