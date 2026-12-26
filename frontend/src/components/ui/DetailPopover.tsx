@@ -2,8 +2,7 @@
 
 import {
   ReactNode,
-  useCallback,
-  useEffect,
+  RefObject,
   useId,
   useLayoutEffect,
   useRef,
@@ -27,6 +26,101 @@ interface DetailPopoverProps {
   hoverOnly?: boolean;
 }
 
+interface PopoverPanelProps {
+  id: string;
+  label?: string;
+  className: string;
+  triggerRef: RefObject<HTMLDivElement>;
+  /** Where the pointer came in, or null to sit at the trigger. */
+  pointer: { x: number; y: number } | null;
+  onDismiss: () => void;
+  onStay: () => void;
+  onLeave: () => void;
+  onBlur: (event: React.FocusEvent) => void;
+  onKeyDown: (event: React.KeyboardEvent) => void;
+  panelRef: RefObject<HTMLDivElement>;
+  children: ReactNode;
+}
+
+/** The open panel. A page has thousands of triggers, so its upkeep lives here. */
+function PopoverPanel({
+  id,
+  label,
+  className,
+  triggerRef,
+  pointer,
+  onDismiss,
+  onStay,
+  onLeave,
+  onBlur,
+  onKeyDown,
+  panelRef,
+  children,
+}: PopoverPanelProps) {
+  const [coords, setCoords] = useState({ top: 8, left: 8 });
+
+  useLayoutEffect(() => {
+    const position = () => {
+      const trigger = triggerRef.current?.getBoundingClientRect();
+      const panel = panelRef.current?.getBoundingClientRect();
+      if (!trigger || !panel) return;
+
+      const anchorX = pointer?.x ?? trigger.left;
+      const anchorY = pointer?.y ?? trigger.top;
+      const { width, height } = panel;
+      const gap = 8;
+      const margin = 8;
+      const above = anchorY - height - gap >= margin;
+      const top = above ? anchorY - height - gap : Math.min(anchorY + gap, window.innerHeight - height - margin);
+      const left = Math.min(Math.max(anchorX, margin), window.innerWidth - width - margin);
+      const next = { top: Math.max(margin, top), left: Math.max(margin, left) };
+      setCoords((current) => (
+        current.top === next.top && current.left === next.left ? current : next
+      ));
+    };
+    const dismissOutside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!triggerRef.current?.contains(target) && !panelRef.current?.contains(target)) {
+        onDismiss();
+      }
+    };
+    position();
+    window.addEventListener('scroll', position, true);
+    window.addEventListener('resize', position);
+    document.addEventListener('pointerdown', dismissOutside);
+    return () => {
+      window.removeEventListener('scroll', position, true);
+      window.removeEventListener('resize', position);
+      document.removeEventListener('pointerdown', dismissOutside);
+    };
+  }, [onDismiss, panelRef, pointer, triggerRef]);
+
+  return createPortal(
+    <div
+      ref={panelRef}
+      id={id}
+      role="dialog"
+      aria-label={label}
+      data-testid="detail-popover"
+      className={cn(
+        'fixed z-[99999] rounded-lg border border-gray-300 bg-white px-[10px] py-[8px] text-xs text-gray-700',
+        'shadow-[0_6px_18px_rgb(0_0_0/0.08),0_1px_2px_rgb(0_0_0/0.06)]',
+        className,
+      )}
+      style={{ top: coords.top, left: coords.left }}
+      onMouseEnter={onStay}
+      onMouseLeave={onLeave}
+      onFocus={onStay}
+      onBlur={onBlur}
+      onKeyDown={onKeyDown}
+      onClick={(event) => event.stopPropagation()}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
 /**
  * One disclosure primitive for compact forensic detail. It is available by
  * hover, focus, and click/touch unless `hoverOnly` is set, and always renders
@@ -43,77 +137,24 @@ export function DetailPopover({
   hoverOnly = false,
 }: DetailPopoverProps) {
   const [open, setOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
-  const [coords, setCoords] = useState({ top: 8, left: 8 });
   const triggerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pointerRef = useRef<{ x: number; y: number } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pointerRef = useRef<PopoverPanelProps['pointer']>(null);
   const suppressFocusOpenRef = useRef(false);
   const panelId = useId();
 
-  useEffect(() => setMounted(true), []);
-
-  const clearTimers = useCallback(() => {
-    if (openTimer.current) clearTimeout(openTimer.current);
-    if (closeTimer.current) clearTimeout(closeTimer.current);
-  }, []);
-
-  const positionPanel = useCallback(() => {
-    const trigger = triggerRef.current?.getBoundingClientRect();
-    const panel = panelRef.current?.getBoundingClientRect();
-    if (!trigger) return;
-
-    const anchorX = pointerRef.current?.x ?? trigger.left;
-    const anchorY = pointerRef.current?.y ?? trigger.top;
-    const width = panel?.width ?? 320;
-    const height = panel?.height ?? 160;
-    const gap = 8;
-    const margin = 8;
-    const above = anchorY - height - gap >= margin;
-    const top = above ? anchorY - height - gap : Math.min(anchorY + gap, window.innerHeight - height - margin);
-    const left = Math.min(Math.max(anchorX, margin), window.innerWidth - width - margin);
-    const next = { top: Math.max(margin, top), left: Math.max(margin, left) };
-    setCoords((current) => (
-      current.top === next.top && current.left === next.left ? current : next
-    ));
-  }, []);
+  const clearTimer = () => clearTimeout(timer.current);
 
   const scheduleOpen = (delayMs = delay) => {
-    clearTimers();
-    openTimer.current = setTimeout(() => setOpen(true), delayMs);
+    clearTimer();
+    timer.current = setTimeout(() => setOpen(true), delayMs);
   };
 
   const scheduleClose = () => {
-    clearTimers();
-    closeTimer.current = setTimeout(() => setOpen(false), 100);
+    clearTimer();
+    timer.current = setTimeout(() => setOpen(false), 100);
   };
-
-  useLayoutEffect(() => {
-    if (open) positionPanel();
-  }, [open, positionPanel]);
-
-  useEffect(() => {
-    if (!open) return;
-    const reposition = () => positionPanel();
-    const closeOnOutsidePointer = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (!triggerRef.current?.contains(target) && !panelRef.current?.contains(target)) {
-        setOpen(false);
-      }
-    };
-    window.addEventListener('scroll', reposition, true);
-    window.addEventListener('resize', reposition);
-    document.addEventListener('pointerdown', closeOnOutsidePointer);
-    return () => {
-      window.removeEventListener('scroll', reposition, true);
-      window.removeEventListener('resize', reposition);
-      document.removeEventListener('pointerdown', closeOnOutsidePointer);
-    };
-  }, [open, positionPanel]);
-
-  useEffect(() => () => clearTimers(), [clearTimers]);
 
   const closeForFocus = (event: React.FocusEvent) => {
     const next = event.relatedTarget as Node | null;
@@ -123,7 +164,7 @@ export function DetailPopover({
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== 'Escape') return;
-    clearTimers();
+    clearTimer();
     setOpen(false);
     const trigger = triggerRef.current;
     if (trigger && document.activeElement !== trigger) {
@@ -131,32 +172,6 @@ export function DetailPopover({
       trigger.focus();
     }
   };
-
-  const panel = open && mounted && content ? createPortal(
-    <div
-      ref={panelRef}
-      id={panelId}
-      role="dialog"
-      aria-label={dialogLabel}
-      data-testid="detail-popover"
-      className={cn(
-        'fixed z-[99999] rounded-lg border border-gray-300 bg-white px-[10px] py-[8px] text-xs text-gray-700',
-        'shadow-[0_6px_18px_rgb(0_0_0/0.08),0_1px_2px_rgb(0_0_0/0.06)]',
-        maxWidth,
-        contentClassName,
-      )}
-      style={{ top: coords.top, left: coords.left }}
-      onMouseEnter={clearTimers}
-      onMouseLeave={scheduleClose}
-      onFocus={clearTimers}
-      onBlur={closeForFocus}
-      onKeyDown={handleKeyDown}
-      onClick={(event) => event.stopPropagation()}
-    >
-      {content}
-    </div>,
-    document.body,
-  ) : null;
 
   return (
     <>
@@ -182,17 +197,17 @@ export function DetailPopover({
           scheduleOpen(0);
         }}
         onBlur={closeForFocus}
-        onPointerDown={clearTimers}
+        onPointerDown={clearTimer}
         onClick={(event) => {
           if (hoverOnly) {
-            clearTimers();
+            clearTimer();
             setOpen(false);
             return;
           }
           const target = event.target as HTMLElement;
           if (target.closest('a, button, input, select, textarea')) return;
           pointerRef.current = null;
-          clearTimers();
+          clearTimer();
           // Pressing already focused the trigger, so a toggle here would close it.
           setOpen(true);
         }}
@@ -200,7 +215,23 @@ export function DetailPopover({
       >
         {children}
       </div>
-      {panel}
+      {open && content && (
+        <PopoverPanel
+          id={panelId}
+          label={dialogLabel}
+          className={cn(maxWidth, contentClassName)}
+          triggerRef={triggerRef}
+          panelRef={panelRef}
+          pointer={pointerRef.current}
+          onDismiss={() => setOpen(false)}
+          onStay={clearTimer}
+          onLeave={scheduleClose}
+          onBlur={closeForFocus}
+          onKeyDown={handleKeyDown}
+        >
+          {content}
+        </PopoverPanel>
+      )}
     </>
   );
 }
