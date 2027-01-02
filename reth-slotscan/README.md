@@ -38,10 +38,11 @@ The declared Rust toolchain is installed automatically by `rustup`:
 cargo build --locked --profile maxperf --features production
 ```
 
-The resulting executable is `target/maxperf/reth-slotscan`. Production builds
-set `SLOTSCAN_BUILD_COMMIT` to the source commit and use Reth's public version
-metadata hook to report the SlotScan release, SlotScan commit, embedded Reth
-release and commit, build profile, and enabled features.
+The executable is `target/maxperf/reth-slotscan`. Reth's build helper records
+the SlotScan checkout, timestamp, target and features. The embedded Reth
+version comes from the linked library and the commit comes from the pinned
+dependency. The release check verifies both identities and the Cargo profile
+before packaging.
 
 Releases are built natively on GitHub's Ubuntu runner without Docker and
 package this executable as a single top-level file named `reth`. The tag and
@@ -49,8 +50,8 @@ artifact use the downstream version derived from the embedded Reth release, for
 example:
 
 ```text
-reth-v2.3.0-slotscan.1
-reth-v2.3.0-slotscan.1-x86_64-unknown-linux-gnu.tar.gz
+reth-v2.12.1-slotscan.1
+reth-v2.12.1-slotscan.1-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 ## RPC
@@ -83,9 +84,10 @@ the ordinary Reth HTTP namespaces enabled as usual; the binary only adds the
 ## Validation
 
 ```sh
-cargo check
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+cargo check --locked --features production
+cargo test --locked --features production
+cargo clippy --locked --all-targets --features production -- -D warnings
 ```
 
 The Rust suite executes synthetic bytecode through evm2 for ordered old values,
@@ -117,24 +119,26 @@ cases. Timing thresholds intentionally do not run in CI.
 
 ## Reth upgrades
 
-Reth-facing calls are isolated in `src/reth_adapter.rs` and node wiring in
-`src/main.rs`. The manually dispatched `Build SlotScan Reth` workflow accepts
-one stable upstream tag such as `v2.4.0`. It then:
+The `Build SlotScan Reth` workflow accepts a stable upstream tag such as
+`v2.12.1`. To check a new release locally, run
+`scripts/update-reth.sh v2.12.1` from the repository root and review the
+result before building.
 
-1. Runs `scripts/update-reth.sh` to resolve the official tag to its exact
-   commit, update all Reth pins and Rust metadata, and regenerate `Cargo.lock`.
-2. Commits that deterministic source update only after validating its shape.
-3. Runs `scripts/build-reth.sh`, which checks, tests, lints, builds with the
-   `maxperf` profile, verifies embedded identity, and smoke-tests both ordinary
-   Reth RPC and `slotscan_traceTransaction`.
-4. Pushes the source commit and immutable release tag, then publishes the
-   drop-in `reth` archive. An existing release is a successful no-op.
+1. The updater resolves the tag to a commit. Reth's node crates, its build
+   helper and its bundled `jsonrpsee` all come from that commit. Alloy and
+   evm2 use the registry versions in Reth's lockfile.
+2. When the revision changes, Cargo starts from that upstream lockfile so
+   related crates resolve together. Repeating the same revision runs Cargo
+   with `--locked`. A changed dependency layout stops the update for review.
+3. The workflow checks the generated files and commits any pin changes.
+   `scripts/build-reth.sh` runs tests and lint checks, builds with the
+   `maxperf` profile, verifies both version and commit pairs, and smoke-tests
+   ordinary Reth RPC and `slotscan_traceTransaction`.
+4. The workflow publishes the source, tag and archive. An existing release is
+   a successful no-op. Installation is a separate operator action.
 
-These scripts are the supported release interface. `server-setup update check`
-can detect that upstream Reth is newer and offer to dispatch this workflow; it
-does not compile on the node or deploy automatically. Once the release exists,
-the normal `server-setup update apply` path installs it into the existing
-binary location and service.
+The `eth-node upgrade` command can dispatch the workflow for a missing release
+and verify the resulting archive. Review the host plan after the build.
 
 Before adopting a new upstream release, review changes around
 `spawn_trace_transaction_in_block_with_inspector`, evm2 inspector/journal

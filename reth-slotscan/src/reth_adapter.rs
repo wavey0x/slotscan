@@ -6,7 +6,6 @@ use crate::{
 };
 use alloy_primitives::B256;
 use alloy_rpc_types_trace::geth::PreStateConfig;
-use async_trait::async_trait;
 use evm2::evm::Database;
 use evm2_inspectors::tracing::GethTraceBuilder;
 use reth_rpc_eth_api::{FromEthApiError, helpers::TraceExt};
@@ -34,7 +33,6 @@ struct ReplayOutput {
     observed_storage_complete: bool,
 }
 
-#[async_trait]
 impl<Eth> NativeTrace for RethTraceAdapter<Eth>
 where
     Eth: TraceExt + Clone + Send + Sync + 'static,

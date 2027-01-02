@@ -1,6 +1,5 @@
 use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_rpc_types_trace::geth::{AccountState, PreStateFrame};
-use async_trait::async_trait;
 use jsonrpsee::{
     core::RpcResult,
     proc_macros::rpc,
@@ -182,13 +181,12 @@ pub enum NativeTraceError {
     Internal,
 }
 
-#[async_trait]
 pub trait NativeTrace: Clone + Send + Sync + 'static {
-    async fn trace_transaction(
+    fn trace_transaction(
         &self,
         tx_hash: B256,
         limits: TraceLimits,
-    ) -> Result<Option<TraceResponse>, NativeTraceError>;
+    ) -> impl Future<Output = Result<Option<TraceResponse>, NativeTraceError>> + Send;
 }
 
 #[rpc(server, namespace = "slotscan")]
@@ -212,7 +210,6 @@ impl<T> SlotScanRpc<T> {
     }
 }
 
-#[async_trait]
 impl<T> SlotScanApiServer for SlotScanRpc<T>
 where
     T: NativeTrace,
@@ -245,7 +242,6 @@ mod tests {
     #[derive(Clone)]
     struct FakeTrace;
 
-    #[async_trait]
     impl NativeTrace for FakeTrace {
         async fn trace_transaction(
             &self,
@@ -290,7 +286,9 @@ mod tests {
             limits_json()
         );
         let (response, _) = module.raw_json_request(&request, 1).await.unwrap();
-        assert!(response.get().contains(r#""transactionIndex":3"#));
+        let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(response["result"]["transactionIndex"], 3);
+        assert_eq!(response["result"]["transactionHash"], hash.to_string());
 
         let (missing, _) = module
             .raw_json_request(
@@ -299,7 +297,8 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(missing.get().contains(r#""code":-32601"#));
+        let missing: serde_json::Value = serde_json::from_str(&missing).unwrap();
+        assert_eq!(missing["error"]["code"], -32601);
     }
 
     #[test]

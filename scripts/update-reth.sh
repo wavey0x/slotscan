@@ -9,7 +9,7 @@ usage() {
 
 reth_tag="$1"
 [[ "$reth_tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || {
-  echo "Reth version must be a stable tag such as v2.4.0" >&2
+  echo "Reth version must be a stable tag such as v2.12.1" >&2
   exit 2
 }
 
@@ -18,9 +18,7 @@ slotscan_version="${reth_version}-slotscan.1"
 repo_url="https://github.com/paradigmxyz/reth"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 crate="$root/reth-slotscan"
-manifest="$crate/Cargo.toml"
 lockfile="$crate/Cargo.lock"
-toolchain="$crate/rust-toolchain.toml"
 
 tag_refs="$(git ls-remote --tags "$repo_url" \
   "refs/tags/${reth_tag}" "refs/tags/${reth_tag}^{}")"
@@ -36,7 +34,7 @@ fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 upstream_manifest="$tmp/reth-Cargo.toml"
-curl --fail --silent --show-error --location \
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
   "https://raw.githubusercontent.com/paradigmxyz/reth/${reth_commit}/Cargo.toml" \
   --output "$upstream_manifest"
 
@@ -52,244 +50,102 @@ else
   rust_channel="$rust_version"
 fi
 
-workspace_dependency_version() {
-  local dependency="$1"
-  local declaration
-  local version
+upstream_lock="$tmp/reth-Cargo.lock"
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+  "https://raw.githubusercontent.com/paradigmxyz/reth/${reth_commit}/Cargo.lock" \
+  --output "$upstream_lock"
 
-  declaration="$(
-    grep -E "^${dependency}[[:space:]]*=" "$upstream_manifest" | head -n1
-  )"
-  version="$(
-    sed -nE 's/.*version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' \
-      <<<"$declaration"
-  )"
-  if [[ -z "$version" ]]; then
-    version="$(
-      sed -nE 's/^[^=]+=[[:space:]]*"([^"]+)".*/\1/p' <<<"$declaration"
-    )"
-  fi
-  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+.-][0-9A-Za-z.-]+)?$ ]] || {
-    echo "could not read Reth's ${dependency} version at ${reth_commit}" >&2
-    exit 1
-  }
-  printf '%s\n' "$version"
-}
-
-# These crates cross the SlotScan/Reth API boundary. Keep one exact version in
-# the graph so RPC, primitive, and inspector types cannot silently diverge.
-alloy_primitives_version="$(workspace_dependency_version alloy-primitives)"
-alloy_trace_version="$(workspace_dependency_version alloy-rpc-types-trace)"
-jsonrpsee_version="$(workspace_dependency_version jsonrpsee)"
-evm2_revision="$(sed -nE 's/^evm2 = .*rev = "([0-9a-f]{40})".*/\1/p' "$upstream_manifest" | head -n1)"
-[[ "$evm2_revision" =~ ^[0-9a-f]{40}$ ]] || {
-  echo "could not read Reth's evm2 revision at ${reth_commit}" >&2
-  exit 1
-}
-inkwell_revision="$(sed -nE 's/^inkwell = .*rev = "([0-9a-f]{40})".*/\1/p' "$upstream_manifest" | head -n1)"
-[[ "$inkwell_revision" =~ ^[0-9a-f]{40}$ ]] || {
-  echo "could not read Reth's inkwell revision at ${reth_commit}" >&2
-  exit 1
-}
-reth_core_revision="$(sed -nE 's/^reth-codecs = .*rev = "([0-9a-f]{40})".*/\1/p' "$upstream_manifest" | head -n1)"
-[[ "$reth_core_revision" =~ ^[0-9a-f]{40}$ ]] || {
-  echo "could not read Reth's reth-core revision at ${reth_commit}" >&2
-  exit 1
-}
-
-RETH_COMMIT="$reth_commit" \
-RETH_VERSION="$reth_version" \
-SLOTSCAN_VERSION="$slotscan_version" \
-RUST_CHANNEL="$rust_channel" \
-RUST_VERSION="$rust_version" \
-ALLOY_PRIMITIVES_VERSION="$alloy_primitives_version" \
-ALLOY_TRACE_VERSION="$alloy_trace_version" \
-JSONRPSEE_VERSION="$jsonrpsee_version" \
-EVM2_REVISION="$evm2_revision" \
-INKWELL_REVISION="$inkwell_revision" \
-RETH_CORE_REVISION="$reth_core_revision" \
-MANIFEST="$manifest" \
-TOOLCHAIN="$toolchain" \
-python3 <<'PY'
-import os
-import pathlib
-import re
-
-manifest_path = pathlib.Path(os.environ["MANIFEST"])
-manifest = manifest_path.read_text()
-
-manifest, package_count = re.subn(
-    r'(?m)^version = "[^"]+"$',
-    f'version = "{os.environ["SLOTSCAN_VERSION"]}"',
-    manifest,
-    count=1,
-)
-manifest, rust_count = re.subn(
-    r'(?m)^rust-version = "[^"]+"$',
-    f'rust-version = "{os.environ["RUST_VERSION"]}"',
-    manifest,
-    count=1,
-)
-
-reth_dependency = re.compile(
-    r'(?m)^(reth-(?:ethereum|ethereum-cli|node-core|rpc-eth-api)'
-    r' = \{ git = "https://github\.com/paradigmxyz/reth", rev = ")'
-    r'([0-9a-f]{40})(".*\})$'
-)
-matches = reth_dependency.findall(manifest)
-names = {match[0].split(" = ", 1)[0] for match in matches}
-expected_names = {
-    "reth-ethereum",
-    "reth-ethereum-cli",
-    "reth-node-core",
-    "reth-rpc-eth-api",
-}
-old_revisions = {match[1] for match in matches}
-if package_count != 1 or rust_count != 1:
-    raise SystemExit("Cargo.toml package metadata did not match the expected shape")
-if names != expected_names or len(matches) != len(expected_names):
-    raise SystemExit("Cargo.toml Reth dependency set did not match the expected shape")
-if len(old_revisions) != 1:
-    raise SystemExit("Cargo.toml Reth dependencies were not pinned to one revision")
-
-manifest = reth_dependency.sub(
-    lambda match: f"{match.group(1)}{os.environ['RETH_COMMIT']}{match.group(3)}",
-    manifest,
-)
-
-interface_dependencies = {
-    "alloy-primitives": os.environ["ALLOY_PRIMITIVES_VERSION"],
-    "alloy-rpc-types-trace": os.environ["ALLOY_TRACE_VERSION"],
-    "jsonrpsee": os.environ["JSONRPSEE_VERSION"],
-}
-for dependency, version in interface_dependencies.items():
-    pattern = re.compile(
-        rf'(?m)^({re.escape(dependency)}\s*=\s*'
-        rf'(?:\{{\s*version\s*=\s*)?")=[^"]+(".*)$'
-    )
-    manifest, count = pattern.subn(
-        lambda match: f"{match.group(1)}={version}{match.group(2)}",
-        manifest,
-        count=1,
-    )
-    if count != 1:
-        raise SystemExit(
-            f"Cargo.toml {dependency} dependency did not match the expected shape"
-        )
-
-evm_dependency = re.compile(
-    r'(?m)^(evm2(?:-inspectors)? = \{ git = "https://github\.com/alloy-rs/evm2", rev = ")'
-    r'([0-9a-f]{40})(".*\})$'
-)
-matches = evm_dependency.findall(manifest)
-if len(matches) != 2 or {match[0].split(" = ", 1)[0] for match in matches} != {"evm2", "evm2-inspectors"}:
-    raise SystemExit("Cargo.toml evm2 dependency set did not match the expected shape")
-if len({match[1] for match in matches}) != 1:
-    raise SystemExit("Cargo.toml evm2 dependencies were not pinned to one revision")
-manifest = evm_dependency.sub(
-    lambda match: f"{match.group(1)}{os.environ['EVM2_REVISION']}{match.group(3)}",
-    manifest,
-)
-evm_patch = re.compile(
-    r'(?m)^(evm2(?:-inspectors|-jit)? = \{ git = "https://github\.com/DaniPopes/evm2", rev = ")'
-    r'([0-9a-f]{40})(".*\})$'
-)
-patch_matches = evm_patch.findall(manifest)
-if len(patch_matches) != 3 or {match[0].split(" = ", 1)[0] for match in patch_matches} != {"evm2", "evm2-inspectors", "evm2-jit"}:
-    raise SystemExit("Cargo.toml evm2 patch set did not match the expected shape")
-if len({match[1] for match in patch_matches}) != 1:
-    raise SystemExit("Cargo.toml evm2 patches were not pinned to one revision")
-manifest = evm_patch.sub(
-    lambda match: f"{match.group(1)}{os.environ['EVM2_REVISION']}{match.group(3)}",
-    manifest,
-)
-inkwell_patch = re.compile(
-    r'(?m)^(inkwell = \{ git = "https://github\.com/TheDan64/inkwell", rev = ")'
-    r'([0-9a-f]{40})(".*\})$'
-)
-manifest, count = inkwell_patch.subn(
-    lambda match: f"{match.group(1)}{os.environ['INKWELL_REVISION']}{match.group(3)}",
-    manifest,
-)
-if count != 1:
-    raise SystemExit("Cargo.toml inkwell patch did not match the expected shape")
-reth_core_patch = re.compile(
-    r'(?m)^(reth-(?:codecs|codecs-derive|primitives-traits|rpc-traits|zstd-compressors)'
-    r' = \{ git = "https://github\.com/paradigmxyz/reth-core", rev = ")'
-    r'([0-9a-f]{40})(".*\})$'
-)
-core_matches = reth_core_patch.findall(manifest)
-if len(core_matches) != 5 or len({match[1] for match in core_matches}) != 1:
-    raise SystemExit("Cargo.toml reth-core patch set did not match the expected shape")
-manifest = reth_core_patch.sub(
-    lambda match: f"{match.group(1)}{os.environ['RETH_CORE_REVISION']}{match.group(3)}",
-    manifest,
-)
-
-manifest_path.write_text(manifest)
-
-toolchain_path = pathlib.Path(os.environ["TOOLCHAIN"])
-toolchain = toolchain_path.read_text()
-toolchain, count = re.subn(
-    r'(?m)^channel = "[^"]+"$',
-    f'channel = "{os.environ["RUST_CHANNEL"]}"',
-    toolchain,
-    count=1,
-)
-if count != 1:
-    raise SystemExit("rust-toolchain.toml did not match the expected shape")
-toolchain_path.write_text(toolchain)
-PY
-
-(
-  cd "$crate"
-  cargo update --package reth-ethereum
-  cargo metadata --locked --format-version 1 >"$tmp/metadata.json"
-)
-
-RETH_COMMIT="$reth_commit" \
-RETH_VERSION="$reth_version" \
-SLOTSCAN_VERSION="$slotscan_version" \
-ALLOY_PRIMITIVES_VERSION="$alloy_primitives_version" \
-ALLOY_TRACE_VERSION="$alloy_trace_version" \
-JSONRPSEE_VERSION="$jsonrpsee_version" \
-EVM2_REVISION="$evm2_revision" \
-METADATA="$tmp/metadata.json" \
-python3 <<'PY'
+python3 - "$crate" "$reth_commit" "$slotscan_version" "$rust_version" "$rust_channel" "$upstream_lock" <<'PY'
 import json
-import os
-import pathlib
+from pathlib import Path
+import re
+import subprocess
+import sys
 
-metadata = json.loads(pathlib.Path(os.environ["METADATA"]).read_text())
-packages = metadata["packages"]
-root = next(package for package in packages if package["name"] == "reth-slotscan")
-reth = next(package for package in packages if package["name"] == "reth-ethereum")
+directory, revision, version, rust_version, channel, upstream_lock = sys.argv[1:]
+crate = Path(directory)
+manifest = crate / "Cargo.toml"
+toolchain = crate / "rust-toolchain.toml"
+repo = "https://github.com/paradigmxyz/reth"
+registry = "registry+https://github.com/rust-lang/crates.io-index"
 
-if root["version"] != os.environ["SLOTSCAN_VERSION"]:
-    raise SystemExit("Cargo metadata contains the wrong SlotScan version")
-if reth["version"] != os.environ["RETH_VERSION"]:
-    raise SystemExit("Cargo metadata contains the wrong Reth version")
-source = reth.get("source") or ""
-if os.environ["RETH_COMMIT"] not in source:
-    raise SystemExit("Cargo metadata did not resolve the exact Reth tag commit")
 
-expected_dependencies = {
-    "alloy-primitives": os.environ["ALLOY_PRIMITIVES_VERSION"],
-    "alloy-rpc-types-trace": os.environ["ALLOY_TRACE_VERSION"],
-    "jsonrpsee": os.environ["JSONRPSEE_VERSION"],
+def replace_once(text, pattern, replacement, name):
+    updated, count = re.subn(pattern, replacement, text, flags=re.MULTILINE)
+    if count != 1:
+        raise SystemExit(f"expected exactly one {name} declaration")
+    return updated
+
+
+# Reth vendors jsonrpsee. Its server types must come from the same commit.
+git_crates = {
+    "jsonrpsee", "reth-ethereum", "reth-ethereum-cli", "reth-node-core",
+    "reth-node-version-build", "reth-rpc-eth-api",
 }
-dependencies = {dependency["name"]: dependency for dependency in root["dependencies"]}
-for name, version in expected_dependencies.items():
-    requirement = dependencies.get(name, {}).get("req")
-    if requirement != f"={version}":
-        raise SystemExit(
-            f"Cargo metadata contains the wrong {name} requirement: {requirement}"
-        )
-for name in ("evm2", "evm2-inspectors"):
-    dependency = dependencies.get(name, {})
-    source = dependency.get("source") or ""
-    if os.environ["EVM2_REVISION"] not in source:
-        raise SystemExit(f"Cargo metadata contains the wrong {name} revision")
+registry_crates = (
+    "alloy-consensus", "alloy-primitives", "alloy-rpc-types-trace", "evm2", "evm2-inspectors",
+)
+text = replace_once(
+    manifest.read_text(), r'^version = "[^"]+"$', f'version = "{version}"', "package version",
+)
+text = replace_once(text, r'^rust-version = "[^"]+"$', f'rust-version = "{rust_version}"', "Rust version")
+git_pattern = (
+    rf'^(?P<name>jsonrpsee|reth-[a-z-]+) = \{{ git = "{re.escape(repo)}", '
+    r'rev = "(?P<revision>[0-9a-f]{40})"'
+)
+matches = list(re.finditer(git_pattern, text, re.MULTILINE))
+if len(matches) != len(git_crates) or {m["name"] for m in matches} != git_crates:
+    raise SystemExit("unexpected Reth or jsonrpsee dependency set")
+old_revisions = {m["revision"] for m in matches}
+if len(old_revisions) != 1:
+    raise SystemExit("Reth and jsonrpsee dependencies must start at one revision")
+text = re.sub(git_pattern, lambda m: m[0].replace(m["revision"], revision), text, flags=re.MULTILINE)
+
+# Pin shared types to the exact versions in the upstream release.
+lock = Path(upstream_lock).read_text()
+pins = {}
+for name in registry_crates:
+    versions = re.findall(
+        rf'^\[\[package\]\]\nname = "{re.escape(name)}"\nversion = "([^"]+)"\n'
+        rf'source = "{re.escape(registry)}"$',
+        lock, re.MULTILINE,
+    )
+    if len(versions) != 1 or not re.fullmatch(r"\d+\.\d+\.\d+(?:[+-][0-9A-Za-z.-]+)?", versions[0]):
+        raise SystemExit(f"expected one exact registry version for {name} in Reth's lockfile")
+    pins[name] = versions[0]
+    pattern = rf'^({re.escape(name)} = (?:\{{ version = )?")=[^"]+(".*)$'
+    text = replace_once(text, pattern, lambda m: f"{m[1]}={pins[name]}{m[2]}", name)
+
+toolchain_text = replace_once(
+    toolchain.read_text(), r'^channel = "[^"]+"$', f'channel = "{channel}"', "Rust channel",
+)
+manifest.write_text(text)
+toolchain.write_text(toolchain_text)
+
+# Starting from the old lock can mix incompatible Alloy releases. Seed new
+# revisions with Reth's entire graph, then let Cargo add the downstream node.
+command = ["cargo", "metadata", "--format-version", "1", "--features", "production"]
+if old_revisions == {revision}:
+    command.append("--locked")
+else:
+    (crate / "Cargo.lock").write_text(lock)
+metadata = json.loads(subprocess.check_output(command, cwd=crate))
+packages = {p["id"]: p for p in metadata["packages"]}
+root_id = metadata["resolve"]["root"]
+root = packages[root_id]
+if root["name"] != "reth-slotscan" or root["version"] != version:
+    raise SystemExit("Cargo metadata contains the wrong SlotScan version")
+node = next(n for n in metadata["resolve"]["nodes"] if n["id"] == root_id)
+direct = {packages[i]["name"]: packages[i] for i in node["dependencies"]}
+if direct["reth-ethereum"]["version"] != version.split("-")[0]:
+    raise SystemExit("Cargo metadata contains the wrong Reth version")
+for name in git_crates:
+    if direct[name]["source"] != f"git+{repo}?rev={revision}#{revision}":
+        raise SystemExit(f"Cargo did not resolve {name} at the exact Reth commit")
+for name, expected in pins.items():
+    dep = direct[name]
+    if dep["source"] != registry or dep["version"] != expected:
+        raise SystemExit(f"Cargo did not resolve {name} at Reth's locked version {expected}")
 PY
 
 [[ -s "$lockfile" ]] || { echo "Cargo.lock was not generated" >&2; exit 1; }

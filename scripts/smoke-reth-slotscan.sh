@@ -16,8 +16,11 @@ cleanup() {
 trap cleanup EXIT
 
 printf '%064d\n' 0 >"$tmp/jwt.hex"
-"$binary" node \
+RUST_LOG=info "$binary" node \
   --dev \
+  --addr 127.0.0.1 \
+  --disable-discovery \
+  --color never \
   --with-unused-ports \
   --ipcdisable \
   --datadir "$tmp/data" \

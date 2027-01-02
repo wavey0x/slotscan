@@ -38,17 +38,21 @@ version="$(sed -nE 's/^version = "([^"]+)"$/\1/p' "$crate/Cargo.toml" | head -n1
   cargo check --locked --features production
   cargo test --locked --features production
   cargo clippy --locked --all-targets --features production -- -D warnings
-  SLOTSCAN_BUILD_COMMIT="$commit" \
-    cargo build --locked --profile maxperf --features production
+  cargo build --locked --profile maxperf --features production
 )
 
 binary="$crate/target/maxperf/reth-slotscan"
 version_output="$("$binary" --version)"
 grep -Fxq "SlotScan Reth Version: ${version}" <<<"$version_output"
 grep -Fxq "SlotScan Commit: ${commit}" <<<"$version_output"
+reth_commit="$(sed -nE 's/^reth-node-core = .*rev = "([0-9a-f]{40})".*/\1/p' "$crate/Cargo.toml")"
+[[ "$reth_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "missing exact Reth revision" >&2; exit 1; }
+grep -Fxq "Reth Version: ${version%%-slotscan.*}" <<<"$version_output"
+grep -Fxq "Reth Commit: $reth_commit" <<<"$version_output"
 grep -Fxq "Build Profile: maxperf" <<<"$version_output"
-for feature in asm_keccak jemalloc keccak_cache_global min_trace_logs otlp otlp_logs; do
-  grep -Fq "$feature" <<<"$version_output"
+features="$(sed -n 's/^Build Features: //p' <<<"$version_output")"
+for feature in asm_keccak jemalloc js_tracer keccak_cache_global min_trace_logs otlp otlp_logs portable; do
+  [[ ",${features}," == *",$feature,"* ]] || { echo "missing build feature $feature" >&2; exit 1; }
 done
 
 "$root/scripts/smoke-reth-slotscan.sh" "$binary"
