@@ -7,7 +7,7 @@ from app.services.tracer.extractor import TransactionTraceExtractor
 from app.services.tracer.journal import StorageJournalBuilder
 from app.services.tracer.rpc_client import TraceRPCClient
 from app.services.web3_provider import Web3Provider
-from tests.reth_js_oracle import TraceRPCClient as JsOracleTraceRPCClient
+from tests.reth_js_oracle import COMPACT_TRACER, TraceRPCClient as JsOracleTraceRPCClient
 
 
 RUN_CONFORMANCE = os.environ.get("RUN_RETH_TRACER_CONFORMANCE") == "1"
@@ -80,16 +80,15 @@ class RethTracerConformanceTests(unittest.IsolatedAsyncioTestCase):
         code,
         *,
         overrides=None,
-        tracer_source=None,
+        client=None,
+        tracer_source=COMPACT_TRACER,
         expect_error=False,
     ):
         return await self._trace_call(
             code,
             overrides=overrides,
-            tracer=(
-                tracer_source
-                or self.client._compact_storage_tracer_source()
-            ),
+            tracer=tracer_source,
+            tracer_config=(client or self.client).tracer_config(),
             expect_error=expect_error,
         )
 
@@ -142,17 +141,15 @@ class RethTracerConformanceTests(unittest.IsolatedAsyncioTestCase):
         *,
         overrides=None,
         client=None,
-        tracer_source=None,
+        tracer_source=COMPACT_TRACER,
         allow_created_zero_storage=False,
     ):
         compact_client = client or self.client
         compact_raw = await self.trace_call(
             code,
             overrides=overrides,
-            tracer_source=(
-                tracer_source
-                or compact_client._compact_storage_tracer_source()
-            ),
+            client=compact_client,
+            tracer_source=tracer_source,
         )
         compact = compact_client._decode_compact_trace_result(compact_raw)
         full_prestate = await self._trace_call(
@@ -196,12 +193,11 @@ class RethTracerConformanceTests(unittest.IsolatedAsyncioTestCase):
         version = await self.provider.make_request(1, "web3_clientVersion", [])
         self.assertRegex(version["result"], r"^reth/v\d+\.\d+\.\d+")
 
-        oracle = await self.client._execute_compact_storage_trace(1, VOTING_TX)
+        oracle = await self.client.execute_compact_trace(1, VOTING_TX)
         native = await self.native_client.execute_slotscan_trace(1, VOTING_TX)
         receipt = await self.native_client.get_receipt(1, VOTING_TX)
         receipt_identity = ReceiptIdentity.from_receipt(receipt)
 
-        self.assertIsNotNone(oracle)
         target = [
             write for write in native.writes if write["slot"] == VOTING_SLOT
         ]
@@ -283,13 +279,12 @@ class RethTracerConformanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(journal.capabilities.state_reconciliation)
 
     async def test_reverted_transaction_faults_do_not_shift_write_indices(self):
-        legacy = await self.client._execute_compact_storage_trace(
+        legacy = await self.client.execute_compact_trace(
             1, REVERTED_WRITES_TX
         )
         native = await self.native_client.execute_slotscan_trace(
             1, REVERTED_WRITES_TX
         )
-        self.assertIsNotNone(legacy)
         self.assertEqual(legacy.evm_step_count, 318375)
         self.assertEqual(native.evm_step_count, legacy.evm_step_count)
         self.assertEqual(
@@ -500,25 +495,20 @@ class RethTracerConformanceTests(unittest.IsolatedAsyncioTestCase):
         )
         for marker, settings, program in cases:
             with self.subTest(marker=marker):
-                source = JsOracleTraceRPCClient(
-                    self.provider,
-                    settings,
-                )._compact_storage_tracer_source()
                 error = await self.trace_call(
                     program,
-                    tracer_source=source,
+                    client=JsOracleTraceRPCClient(self.provider, settings),
                     expect_error=True,
                 )
                 self.assertEqual(error["code"], -32603)
                 self.assertIn(marker, error["message"])
 
-        source = self.client._compact_storage_tracer_source()
-        injected = source.replace(
+        injected = COMPACT_TRACER.replace(
             "this.ensureRoot(log, db);",
             "throw new Error('conformance callback failure');",
             1,
         )
-        self.assertNotEqual(source, injected)
+        self.assertNotEqual(COMPACT_TRACER, injected)
         callback_error = await self.trace_call(
             "600160005500",
             tracer_source=injected,
@@ -526,6 +516,17 @@ class RethTracerConformanceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(callback_error["code"], -32603)
         self.assertIn("conformance callback failure", callback_error["message"])
+
+    async def test_oracle_requires_explicit_limits(self):
+        config = self.client.tracer_config()
+        del config["maxSteps"]
+        error = await self._trace_call(
+            "600160005500",
+            tracer=COMPACT_TRACER,
+            tracer_config=config,
+            expect_error=True,
+        )
+        self.assertIn("missing or invalid limit: maxSteps", error["message"])
 
     async def test_observation_overflow_and_lazy_materialization(self):
         bounded_client = JsOracleTraceRPCClient(
@@ -545,9 +546,8 @@ class RethTracerConformanceTests(unittest.IsolatedAsyncioTestCase):
             {"0x" + "0" * 64},
         )
 
-        source = self.client._compact_storage_tracer_source()
-        failing_source = source.replace("db.getState(", "db.getStateFailure(")
-        self.assertNotEqual(source, failing_source)
+        failing_source = COMPACT_TRACER.replace("db.getState(", "db.getStateFailure(")
+        self.assertNotEqual(COMPACT_TRACER, failing_source)
         _failed_raw, failed, full_prestate = (
             await self.trace_call_differential(
                 "60005400",

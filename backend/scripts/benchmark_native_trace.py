@@ -41,6 +41,7 @@ from app.services.tracer.rpc_client import (  # noqa: E402
     TraceRPCClient as NativeTraceRPCClient,
 )
 from tests.reth_js_oracle import (  # noqa: E402
+    COMPACT_TRACER,
     TraceRPCClient as LegacyTraceRPCClient,
 )
 
@@ -213,7 +214,7 @@ async def rpc_call(rpc: Rpc, method: str, params: list[Any]) -> RpcResponse:
 async def run_legacy(
     rpc: Rpc,
     transaction_hash: str,
-    tracer_source: str,
+    limits: dict[str, int],
 ) -> Extraction:
     """Reproduce the pre-cutover backend's exact RPC ordering."""
     started = time.perf_counter()
@@ -235,7 +236,10 @@ async def run_legacy(
     compact = await rpc_call(
         rpc,
         "debug_traceTransaction",
-        [transaction_hash, {"tracer": tracer_source, "timeout": "60s"}],
+        [
+            transaction_hash,
+            {"tracer": COMPACT_TRACER, "tracerConfig": limits, "timeout": "60s"},
+        ],
     )
     elapsed = time.perf_counter() - started
     if not isinstance(receipt.result, dict):
@@ -363,7 +367,7 @@ def validate_parity(
             == legacy.observed_storage_complete
         ),
         "step_count": native.evm_step_count == legacy.evm_step_count,
-        "degradation": native.degraded_reason == legacy.degraded_reason,
+        "degradation": native.degraded_reason is None,
     }
     failed = [name for name, matches in comparisons.items() if not matches]
     if failed:
@@ -491,14 +495,7 @@ async def benchmark(args: argparse.Namespace) -> dict[str, Any]:
     settings = Settings(_env_file=None)
     legacy_client = LegacyTraceRPCClient(object(), settings)
     native_client = NativeTraceRPCClient(object(), settings)
-    tracer_source = legacy_client._compact_storage_tracer_source()
-    limits = {
-        "maxSteps": settings.max_trace_steps,
-        "maxWrites": settings.max_sstore_ops,
-        "maxSha3Operations": settings.max_trace_sha3_ops,
-        "maxPreimageBytes": settings.max_trace_preimage_bytes,
-        "maxObservedStorage": settings.max_prestate_storage_entries,
-    }
+    limits = legacy_client.tracer_config()
     rpc = Rpc(rpc_url)
     client_version = (await rpc_call(rpc, "web3_clientVersion", [])).result
     actual_chain_id = quantity((await rpc_call(rpc, "eth_chainId", [])).result)
@@ -550,7 +547,7 @@ async def benchmark(args: argparse.Namespace) -> dict[str, Any]:
         LEGACY_MODE: lambda case: run_legacy(
             rpc,
             case.transaction_hash,
-            tracer_source,
+            limits,
         ),
         NATIVE_MODE: lambda case: run_native(
             rpc,

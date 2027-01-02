@@ -2,7 +2,7 @@ import copy
 import unittest
 
 from app.config import Settings
-from app.models.errors import TraceNotAvailableError
+from app.models.errors import RPCError, TraceNotAvailableError
 from tests.reth_js_oracle import TraceRPCClient
 
 
@@ -103,11 +103,11 @@ def valid_result():
 
 
 class _ResultProvider:
-    def __init__(self, result):
-        self.result = result
+    def __init__(self, **reply):
+        self.reply = reply
 
     async def make_request(self, chain_id, method, params):
-        return {"result": copy.deepcopy(self.result)}
+        return self.reply
 
 
 class CompactTraceValidatorTests(unittest.TestCase):
@@ -255,7 +255,6 @@ class CompactTraceValidatorTests(unittest.TestCase):
         self.assertIsNone(
             evidence.observed_storage[ADDRESS]["0x" + "0" * 63 + "1"]
         )
-        self.assertIsNone(evidence.degraded_reason)
 
     def test_observed_storage_widths_and_completeness_are_strict(self):
         cases = []
@@ -418,23 +417,21 @@ class CompactTraceValidatorTests(unittest.TestCase):
 
 
 class CompactTraceRoutingTests(unittest.IsolatedAsyncioTestCase):
-    async def test_callback_failure_degrades_without_caching_evidence(self):
-        client = TraceRPCClient(_ResultProvider({"fatal": "tracer:exception"}))
+    async def test_rpc_errors_surface_the_rejected_tracer_operation(self):
+        provider = _ResultProvider(
+            error={"code": -32603, "message": "TypeError: invalid buffer type"}
+        )
+        with self.assertRaisesRegex(RPCError, "invalid buffer type"):
+            await TraceRPCClient(provider).execute_compact_trace(1, "0x" + "ab" * 32)
 
-        result = await client.execute_compact_trace(1, "0x" + "ab" * 32)
-
-        self.assertEqual(result.writes, [])
-        self.assertFalse(result.observed_storage_complete)
-        self.assertEqual(result.degraded_reason, "tracer_unavailable")
-
-    async def test_limit_failure_uses_the_stable_trace_limit_reason(self):
-        client = TraceRPCClient(_ResultProvider({"fatal": "limit:steps"}))
-
-        result = await client.execute_compact_trace(1, "0x" + "ab" * 32)
-
-        self.assertEqual(result.writes, [])
-        self.assertFalse(result.observed_storage_complete)
-        self.assertEqual(result.degraded_reason, "trace_limit")
+    async def test_callback_and_limit_failures_cannot_pass_as_empty_traces(self):
+        for fatal, error in (
+            ("tracer:exception", ValueError),
+            ("limit:steps", TraceNotAvailableError),
+        ):
+            client = TraceRPCClient(_ResultProvider(result={"fatal": fatal}))
+            with self.subTest(fatal=fatal), self.assertRaises(error):
+                await client.execute_compact_trace(1, "0x" + "ab" * 32)
 
 
 if __name__ == "__main__":

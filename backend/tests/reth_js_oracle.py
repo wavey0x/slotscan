@@ -1,17 +1,17 @@
-"""Test-only legacy JS tracer and validator used as a differential oracle."""
+"""Validate independent JavaScript traces against native SlotScan evidence."""
 
 from dataclasses import dataclass
-import logging
+from pathlib import Path
 import re
 from typing import Any
 
 from web3 import Web3
 
 from app.config import Settings
-from app.models.errors import RPCError, TraceNotAvailableError, TransactionNotFoundError
+from app.models.errors import RPCError, TraceNotAvailableError
 from app.services.web3_provider import Web3Provider
 
-logger = logging.getLogger(__name__)
+COMPACT_TRACER = Path(__file__).with_suffix(".js").read_text(encoding="utf-8")
 
 
 @dataclass(frozen=True)
@@ -21,11 +21,10 @@ class CompactTraceEvidence:
     observed_storage: dict[str, dict[str, str | None]]
     observed_storage_complete: bool
     evm_step_count: int
-    degraded_reason: str | None = None
 
 
 class TraceRPCClient:
-    """Handles RPC calls for transaction tracing."""
+    """Reject a comparison if the reference trace is unavailable or malformed."""
 
     def __init__(
         self,
@@ -33,658 +32,37 @@ class TraceRPCClient:
         settings: Settings | None = None,
     ):
         self.web3_provider = web3_provider
-        self.max_writes = settings.max_sstore_ops if settings else 10_000
-        self.max_steps = settings.max_trace_steps if settings else 5_000_000
-        self.max_sha3_ops = settings.max_trace_sha3_ops if settings else 20_000
-        self.max_preimage_bytes = (
-            settings.max_trace_preimage_bytes if settings else 5 * 1024 * 1024
-        )
-        self.max_prestate_accounts = (
-            settings.max_prestate_accounts if settings else 10_000
-        )
-        self.max_prestate_storage_entries = (
-            settings.max_prestate_storage_entries if settings else 100_000
-        )
-        self.max_observed_storage = self.max_prestate_storage_entries
-
-    async def get_receipt(self, chain_id: int, tx_hash: str) -> dict:
-        """Fetch transaction receipt with error handling."""
-        try:
-            receipt = await self.web3_provider.get_transaction_receipt(chain_id, tx_hash)
-        except Exception as e:
-            error_msg = str(e).lower()
-            if "not found" in error_msg or "transaction receipt" in error_msg:
-                raise TransactionNotFoundError(tx_hash)
-            raise RPCError("eth_getTransactionReceipt", str(e))
-
-        if receipt is None:
-            raise TransactionNotFoundError(tx_hash)
-        return receipt
-
-    async def execute_prestate_diff(self, chain_id: int, tx_hash: str) -> dict:
-        """Execute debug_traceTransaction with the diff-mode prestate tracer."""
-        tracer_config = {
-            "tracer": "prestateTracer",
-            "tracerConfig": {"diffMode": True},
-        }
-
-        try:
-            result = await self.web3_provider.make_request(
-                chain_id, "debug_traceTransaction", [tx_hash, tracer_config]
-            )
-        except Exception as e:
-            error_msg = str(e).lower()
-            if "method not found" in error_msg or "not supported" in error_msg:
-                raise TraceNotAvailableError(
-                    "Node does not support debug_traceTransaction"
-                )
-            raise RPCError("debug_traceTransaction", str(e))
-
-        if "error" in result:
-            error = result["error"]
-            if isinstance(error, dict):
-                error_msg = error.get("message", str(error))
-            else:
-                error_msg = str(error)
-            if any(
-                marker in error_msg.lower()
-                for marker in (
-                    "method not found",
-                    "not supported",
-                    "unknown tracer",
-                    "debug api is disabled",
-                )
-            ):
-                raise TraceNotAvailableError(error_msg)
-            raise RPCError("debug_traceTransaction", error_msg)
-
-        trace = result.get("result", {})
-        self._validate_prestate_size(trace)
-        return trace
+        limits = settings or Settings(_env_file=None)
+        self.max_writes = limits.max_sstore_ops
+        self.max_steps = limits.max_trace_steps
+        self.max_sha3_ops = limits.max_trace_sha3_ops
+        self.max_preimage_bytes = limits.max_trace_preimage_bytes
+        self.max_prestate_accounts = limits.max_prestate_accounts
+        self.max_prestate_storage_entries = limits.max_prestate_storage_entries
 
     async def execute_compact_trace(
         self,
         chain_id: int,
         tx_hash: str,
     ) -> CompactTraceEvidence:
-        """Extract compact write and SHA3 evidence with the Reth JS tracer.
-
-        Internal frame identity comes exclusively from ``enter``/``exit``
-        hooks. Malformed or partial evidence fails closed; raw struct-log
-        reconstruction is deliberately unsupported.
-
-        Returns one bounded evidence object with an optional degradation reason.
-        """
-        try:
-            compact = await self._execute_compact_storage_trace(chain_id, tx_hash)
-        except TraceNotAvailableError as exc:
-            logger.warning(
-                "Compact storage trace reached a safety limit for %s: %s",
-                tx_hash,
-                exc.reason,
-            )
-            return CompactTraceEvidence(
-                writes=[],
-                sha3_operations=[],
-                observed_storage={},
-                observed_storage_complete=False,
-                evm_step_count=0,
-                degraded_reason="trace_limit",
-            )
-        if compact is not None:
-            return compact
-        logger.warning(
-            "Compact storage tracer unavailable for %s; raw structLogs are disabled",
-            tx_hash,
+        options = {"tracer": COMPACT_TRACER, "tracerConfig": self.tracer_config()}
+        response = await self.web3_provider.make_request(
+            chain_id, "debug_traceTransaction", [tx_hash, options]
         )
-        return CompactTraceEvidence(
-            writes=[],
-            sha3_operations=[],
-            observed_storage={},
-            observed_storage_complete=False,
-            evm_step_count=0,
-            degraded_reason="tracer_unavailable",
-        )
-
-    async def _execute_compact_storage_trace(
-        self,
-        chain_id: int,
-        tx_hash: str,
-    ) -> CompactTraceEvidence | None:
-        """Run a compact node-side forensic tracer before raw struct logs.
-
-        Full opcode traces can exceed provider response limits. This tracer
-        returns only storage writes, SHA3 evidence, and bounded transaction-start
-        storage observations while retaining code attribution and frame outcomes.
-        """
-        tracer = self._compact_storage_tracer_source()
-        try:
-            response = await self.web3_provider.make_request(
-                chain_id,
-                "debug_traceTransaction",
-                [tx_hash, {"tracer": tracer}],
-            )
-        except Exception as exc:
-            if "slotscan trace limit exceeded" in str(exc).lower():
-                raise TraceNotAvailableError("Trace exceeds configured limits")
-            logger.info("Compact storage tracer unavailable: %s", exc)
-            return None
-
         if "error" in response:
-            if "slotscan trace limit exceeded" in str(response["error"]).lower():
-                raise TraceNotAvailableError("Trace exceeds configured limits")
-            logger.info(
-                "Compact storage tracer rejected: %s",
-                response["error"],
-            )
-            return None
-        result = response.get("result")
-        try:
-            return self._decode_compact_trace_result(result)
-        except TraceNotAvailableError:
-            raise
-        except (TypeError, ValueError) as exc:
-            logger.info("Compact storage tracer returned malformed evidence: %s", exc)
-            return None
+            error = response["error"]
+            message = error.get("message") if isinstance(error, dict) else None
+            raise RPCError("debug_traceTransaction", message or "JS tracer rejected")
+        return self._decode_compact_trace_result(response.get("result"))
 
-    def _compact_storage_tracer_source(self) -> str:
-        tracer = r"""
-        {
-          writes: [], sha3s: [], frames: {}, frameStack: [],
-          observedKeys: [], observedKeySet: {}, observedOverflow: false,
-          pendingCompletions: {}, nextFrameId: 1,
-          steps: 0, hookEnters: 0, hookExits: 0,
-          lastOp: null, lastDepth: null, sha3Bytes: 0, fatal: null,
-          isCall: function(type) {
-            return type === 'CALL' || type === 'STATICCALL' ||
-              type === 'DELEGATECALL' || type === 'CALLCODE';
-          },
-          isCreate: function(type) {
-            return type === 'CREATE' || type === 'CREATE2';
-          },
-          wordHex: function(word) {
-            var hex = word.toString(16);
-            while (hex.length < 64) hex = '0' + hex;
-            return '0x' + hex;
-          },
-          wordAddress: function(word) {
-            var hex = word.toString(16);
-            while (hex.length < 40) hex = '0' + hex;
-            return '0x' + hex.slice(-40).toLowerCase();
-          },
-          hexBytes: function(hex, size) {
-            var clean = hex.slice(0, 2) === '0x' ? hex.slice(2) : hex;
-            if (clean.length !== size * 2) {
-              throw new Error('slotscan state key has invalid width');
-            }
-            var output = new Uint8Array(size);
-            for (var i = 0; i < size; i++) {
-              output[i] = (
-                parseInt(clean.slice(i * 2, i * 2 + 2), 16) | 0
-              );
-            }
-            return output;
-          },
-          stateWord: function(value) {
-            var hex = toHex(value).toLowerCase();
-            var clean = hex.slice(0, 2) === '0x' ? hex.slice(2) : hex;
-            while (clean.length < 64) clean = '0' + clean;
-            if (clean.length !== 64) {
-              throw new Error('slotscan state value has invalid width');
-            }
-            return '0x' + clean;
-          },
-          rememberSload: function(address, slot) {
-            var key = address + ':' + slot;
-            if (this.observedKeySet[key]) return;
-            if (this.observedKeys.length >= __MAX_OBSERVED_STORAGE__) {
-              this.observedOverflow = true;
-              return;
-            }
-            this.observedKeySet[key] = true;
-            this.observedKeys.push({address: address, slot: slot});
-          },
-          resolveCode: function(requested, db) {
-            var requestedHex = (
-              typeof requested === 'string' ? requested : toHex(requested)
-            ).toLowerCase();
-            var rawCode = toHex(db.getCode(requestedHex)).toLowerCase();
-            if (rawCode.slice(0, 8) === '0xef0100') {
-              if (rawCode.length === 48) {
-                return {
-                  code: '0x' + rawCode.slice(8),
-                  attribution: 'exact',
-                  source: 'eip7702',
-                  designator: rawCode
-                };
-              }
-              return {
-                code: null,
-                attribution: 'unknown',
-                source: 'unknown',
-                designator: null
-              };
-            }
-            return {
-              code: requestedHex,
-              attribution: 'exact',
-              source: 'direct',
-              designator: null
-            };
-          },
-          applyCodeResolution: function(frame, resolution) {
-            frame.code_address = resolution.code;
-            frame.code_attribution = resolution.attribution;
-            frame.code_source = resolution.source;
-            frame.code_designator = resolution.designator;
-          },
-          currentFrame: function() {
-            if (this.frameStack.length === 0) {
-              throw new Error('slotscan frame stack is empty');
-            }
-            return this.frames[this.frameStack[this.frameStack.length - 1]];
-          },
-          ensureRoot: function(log, db) {
-            if (this.frameStack.length !== 0) return;
-            var requested = toHex(log.contract.getAddress()).toLowerCase();
-            var frame = {
-              id: 0,
-              parent_id: null,
-              type: 'ROOT',
-              depth: log.getDepth(),
-              storage_address: requested,
-              requested_code_address: requested,
-              code_address: null,
-              code_attribution: 'unknown',
-              code_source: 'unknown',
-              code_designator: null,
-              target_confirmed: true,
-              faulted: false,
-              exit_error: null,
-              outcome: 'open',
-              completion_validated: true,
-              completion_word: null,
-              has_writes: false
-            };
-            this.applyCodeResolution(frame, this.resolveCode(requested, db));
-            this.frames[0] = frame;
-            this.frameStack.push(0);
-          },
-          confirmCurrentFrame: function(log, db) {
-            var frame = this.currentFrame();
-            if (frame.target_confirmed) return;
-            var actualStorage = toHex(log.contract.getAddress()).toLowerCase();
-            if (actualStorage !== frame.storage_address ||
-                log.getDepth() !== frame.depth) {
-              throw new Error('slotscan hook/step context mismatch');
-            }
-            this.applyCodeResolution(
-              frame,
-              this.resolveCode(frame.requested_code_address, db)
-            );
-            frame.target_confirmed = true;
-          },
-          consumeCompletion: function(log) {
-            var parent = this.currentFrame();
-            var completion = this.pendingCompletions[parent.id];
-            if (!completion) return;
-            if (log.stack.length() < 1) {
-              throw new Error('slotscan child return word is missing');
-            }
-            var child = this.frames[completion.frame_id];
-            var word = this.wordHex(log.stack.peek(0));
-            var failed = false;
-            if (this.isCall(child.type)) {
-              if (word !== '0x' + '0'.repeat(64) &&
-                  word !== '0x' + '0'.repeat(63) + '1') {
-                throw new Error('slotscan call return word is malformed');
-              }
-              failed = word === '0x' + '0'.repeat(64);
-              var exitFailed = child.faulted || child.exit_error !== null;
-              if (failed !== exitFailed) {
-                throw new Error('slotscan call completion contradicts exit');
-              }
-            } else if (this.isCreate(child.type)) {
-              failed = word === '0x' + '0'.repeat(64);
-              if (!failed &&
-                  this.wordAddress(log.stack.peek(0)) !==
-                    child.requested_code_address) {
-                throw new Error('slotscan creation return address mismatch');
-              }
-              if (!failed && (child.faulted || child.exit_error !== null)) {
-                throw new Error('slotscan creation success contradicts exit');
-              }
-            } else {
-              throw new Error('slotscan completion has unsupported frame type');
-            }
-            child.outcome = failed ? 'failed' : 'succeeded';
-            child.completion_validated = true;
-            child.completion_word = word;
-            delete this.pendingCompletions[parent.id];
-          },
-          reachLimit: function(marker) {
-            this.fatal = marker;
-            throw new Error('slotscan trace limit exceeded: ' + marker);
-          },
-          rethrow: function(error) {
-            if (this.fatal === null) this.fatal = 'tracer:exception';
-            throw error;
-          },
-          onStep: function(log, db) {
-            if (this.steps >= __MAX_STEPS__) this.reachLimit('limit:steps');
-            this.ensureRoot(log, db);
-            this.consumeCompletion(log);
-            this.confirmCurrentFrame(log, db);
-            var frame = this.currentFrame();
-            var op = log.op.toString();
-            this.lastOp = op;
-            this.lastDepth = log.getDepth();
-            if (op === 'SLOAD') {
-              this.rememberSload(
-                frame.storage_address,
-                this.wordHex(log.stack.peek(0))
-              );
-            } else if (op === 'SSTORE' || op === 'TSTORE') {
-              if (this.writes.length >= __MAX_WRITES__) {
-                this.reachLimit('limit:writes');
-              }
-              frame.has_writes = true;
-              this.writes.push({
-                pc: log.getPC(),
-                slot: this.wordHex(log.stack.peek(0)),
-                value: this.wordHex(log.stack.peek(1)),
-                old_value: null,
-                opcode: op,
-                namespace: op === 'SSTORE' ? 'persistent' : 'transient',
-                depth: log.getDepth(),
-                index: this.steps,
-                frame_id: frame.id
-              });
-            } else if (op === 'SHA3' || op === 'KECCAK256') {
-              var offset = parseInt(log.stack.peek(0).toString());
-              var size = parseInt(log.stack.peek(1).toString());
-              if (size >= 32 && size <= 256) {
-                if (this.sha3s.length >= __MAX_SHA3S__) {
-                  this.reachLimit('limit:sha3');
-                }
-                if (this.sha3Bytes + size > __MAX_SHA3_BYTES__) {
-                  this.reachLimit('limit:preimage_bytes');
-                }
-                this.sha3s.push({
-                  address: frame.storage_address,
-                  preimage: toHex(log.memory.slice(offset, offset + size)),
-                  size: size,
-                  depth: log.getDepth()
-                });
-                this.sha3Bytes += size;
-              }
-            }
-            this.steps += 1;
-          },
-          onFault: function(log, db) {
-            // Reth v2.10 calls fault after step for the same failed opcode.
-            // Counting it again shifts every later write index in that frame.
-            this.ensureRoot(log, db);
-            this.consumeCompletion(log);
-            this.confirmCurrentFrame(log, db);
-            var frame = this.currentFrame();
-            frame.faulted = true;
-            this.lastOp = log.op.toString();
-            this.lastDepth = log.getDepth();
-          },
-          onEnter: function(call) {
-            var parent = this.currentFrame();
-            var type = call.getType().toString();
-            if (!this.isCall(type) && !this.isCreate(type) &&
-                type !== 'SELFDESTRUCT') {
-              throw new Error('slotscan unsupported hook frame type');
-            }
-            var target = toHex(call.getTo()).toLowerCase();
-            var storage = (
-              type === 'DELEGATECALL' || type === 'CALLCODE'
-            ) ? parent.storage_address : target;
-            var id = this.nextFrameId++;
-            this.frames[id] = {
-              id: id,
-              parent_id: parent.id,
-              type: type,
-              depth: parent.depth + 1,
-              storage_address: storage,
-              requested_code_address: target,
-              code_address: null,
-              code_attribution: 'unknown',
-              code_source: 'unknown',
-              code_designator: null,
-              target_confirmed: false,
-              faulted: false,
-              exit_error: null,
-              outcome: 'open',
-              completion_validated: false,
-              completion_word: null,
-              has_writes: false
-            };
-            this.frameStack.push(id);
-            this.hookEnters += 1;
-          },
-          onExit: function(result) {
-            if (this.frameStack.length <= 1) {
-              throw new Error('slotscan unmatched exit hook');
-            }
-            var child = this.currentFrame();
-            var rawError = result.getError();
-            child.exit_error = (
-              typeof rawError === 'undefined' ? null : String(rawError)
-            );
-            child.outcome = (
-              child.faulted || child.exit_error !== null
-            ) ? 'failed' : 'succeeded';
-            this.frameStack.pop();
-            this.hookExits += 1;
-            if (!child.has_writes) return;
-            var parent = this.currentFrame();
-            parent.has_writes = true;
-            if (this.pendingCompletions[parent.id]) {
-              throw new Error('slotscan parent has two pending completions');
-            }
-            this.pendingCompletions[parent.id] = {frame_id: child.id};
-          },
-          step: function(log, db) {
-            try {
-              this.onStep(log, db);
-            } catch (error) {
-              this.rethrow(error);
-            }
-          },
-          fault: function(log, db) {
-            try {
-              this.onFault(log, db);
-            } catch (error) {
-              this.rethrow(error);
-            }
-          },
-          enter: function(call) {
-            try {
-              this.onEnter(call);
-            } catch (error) {
-              this.rethrow(error);
-            }
-          },
-          exit: function(result) {
-            try {
-              this.onExit(result);
-            } catch (error) {
-              this.rethrow(error);
-            }
-          },
-          fatalResult: function() {
-            return {
-              fatal: this.fatal,
-              stepCount: this.steps,
-              hookEnters: this.hookEnters,
-              hookExits: this.hookExits
-            };
-          },
-          result: function(ctx, db) {
-            if (this.fatal !== null) return this.fatalResult();
-            var executable = this.frames[0] !== undefined;
-            if (!executable) {
-              if (this.steps !== 0 || this.hookEnters !== 0 ||
-                  this.hookExits !== 0 || this.writes.length !== 0 ||
-                  this.sha3s.length !== 0 || this.frameStack.length !== 0) {
-                this.fatal = 'tracer:exception';
-                return this.fatalResult();
-              }
-              return {
-                fatal: null,
-                executable: false,
-                stepCount: 0,
-                hookEnters: 0,
-                hookExits: 0,
-                frameStack: [],
-                writes: [],
-                sha3s: [],
-                frames: [],
-                observedStorage: {},
-                observedStorageComplete: true,
-                lastOp: null,
-                lastDepth: null
-              };
-            }
-            if (this.hookEnters !== this.hookExits ||
-                this.frameStack.length !== 1 ||
-                this.frameStack[0] !== 0) {
-              this.fatal = 'tracer:exception';
-              return this.fatalResult();
-            }
-            for (var pendingParent in this.pendingCompletions) {
-              this.fatal = 'tracer:exception';
-              return this.fatalResult();
-            }
-            var root = this.frames[0];
-            root.exit_error = ctx.error ? String(ctx.error) : null;
-            root.outcome = (
-              root.faulted || root.exit_error !== null
-            ) ? 'failed' : 'succeeded';
-            var needed = {};
-            for (var i = 0; i < this.writes.length; i++) {
-              var current = this.writes[i].frame_id;
-              while (current !== null && current !== undefined) {
-                var evidenceFrame = this.frames[current];
-                if (!evidenceFrame) {
-                  this.fatal = 'tracer:exception';
-                  return this.fatalResult();
-                }
-                needed[current] = true;
-                current = evidenceFrame.parent_id;
-              }
-            }
-            var outputFrames = [];
-            for (var frameId in needed) {
-              var frame = this.frames[frameId];
-              if (!frame.target_confirmed || frame.outcome === 'open' ||
-                  (frame.id !== 0 && !frame.completion_validated)) {
-                this.fatal = 'tracer:exception';
-                return this.fatalResult();
-              }
-              outputFrames.push({
-                id: frame.id,
-                parent_id: frame.parent_id,
-                type: frame.type,
-                depth: frame.depth,
-                storage_address: frame.storage_address,
-                requested_code_address: frame.requested_code_address,
-                code_address: frame.code_address,
-                code_attribution: frame.code_attribution,
-                code_source: frame.code_source,
-                code_designator: frame.code_designator,
-                target_confirmed: frame.target_confirmed,
-                faulted: frame.faulted,
-                exit_error: frame.exit_error,
-                outcome: frame.outcome,
-                completion_validated: frame.completion_validated,
-                completion_word: frame.completion_word
-              });
-            }
-            var observationKeys = [];
-            var observationSet = {};
-            var observedStorage = {};
-            var observedStorageComplete = true;
-            var hasPersistentWrites = false;
-            var addObservation = function(address, slot) {
-              var key = address + ':' + slot;
-              if (observationSet[key]) return;
-              if (observationKeys.length >= __MAX_OBSERVED_STORAGE__) {
-                observedStorageComplete = false;
-                return;
-              }
-              observationSet[key] = true;
-              observationKeys.push({address: address, slot: slot});
-            };
-            for (var writeIndex = 0;
-                 writeIndex < this.writes.length;
-                 writeIndex++) {
-              var write = this.writes[writeIndex];
-              if (write.namespace !== 'persistent') continue;
-              hasPersistentWrites = true;
-              addObservation(
-                this.frames[write.frame_id].storage_address,
-                write.slot
-              );
-            }
-            if (hasPersistentWrites) {
-              if (this.observedOverflow) observedStorageComplete = false;
-              for (var observedIndex = 0;
-                   observedIndex < this.observedKeys.length;
-                   observedIndex++) {
-                var observedKey = this.observedKeys[observedIndex];
-                addObservation(observedKey.address, observedKey.slot);
-              }
-              for (var stateIndex = 0;
-                   stateIndex < observationKeys.length;
-                   stateIndex++) {
-                var stateKey = observationKeys[stateIndex];
-                if (!observedStorage[stateKey.address]) {
-                  observedStorage[stateKey.address] = {};
-                }
-                try {
-                  observedStorage[stateKey.address][stateKey.slot] =
-                    this.stateWord(
-                      db.getState(
-                        this.hexBytes(stateKey.address, 20),
-                        this.hexBytes(stateKey.slot, 32)
-                      )
-                    );
-                } catch (error) {
-                  observedStorage[stateKey.address][stateKey.slot] = null;
-                  observedStorageComplete = false;
-                }
-              }
-            }
-            return {
-              fatal: null,
-              executable: true,
-              stepCount: this.steps,
-              hookEnters: this.hookEnters,
-              hookExits: this.hookExits,
-              frameStack: this.frameStack,
-              writes: this.writes,
-              sha3s: this.sha3s,
-              frames: outputFrames,
-              observedStorage: observedStorage,
-              observedStorageComplete: observedStorageComplete,
-              lastOp: this.lastOp,
-              lastDepth: this.lastDepth
-            };
-          }
+    def tracer_config(self) -> dict[str, int]:
+        return {
+            "maxSteps": self.max_steps,
+            "maxWrites": self.max_writes,
+            "maxSha3Operations": self.max_sha3_ops,
+            "maxPreimageBytes": self.max_preimage_bytes,
+            "maxObservedStorage": self.max_prestate_storage_entries,
         }
-        """
-        return (
-            tracer.replace("__MAX_STEPS__", str(self.max_steps))
-            .replace("__MAX_WRITES__", str(self.max_writes))
-            .replace("__MAX_SHA3S__", str(self.max_sha3_ops))
-            .replace("__MAX_SHA3_BYTES__", str(self.max_preimage_bytes))
-            .replace("__MAX_OBSERVED_STORAGE__", str(self.max_observed_storage))
-        )
 
     def _decode_compact_trace_result(
         self,
@@ -791,14 +169,6 @@ class TraceRPCClient:
                     "complete observed storage omitted a persistent write key"
                 )
 
-        logger.info(
-            "Compact storage trace: steps=%s, writes=%s, sha3s=%s, last=%s@%s",
-            step_count,
-            len(writes),
-            len(sha3s),
-            result.get("lastOp"),
-            result.get("lastDepth"),
-        )
         return CompactTraceEvidence(
             writes=writes,
             sha3_operations=sha3s,
@@ -853,7 +223,7 @@ class TraceRPCClient:
                     )
                 storage[slot] = value
                 count += 1
-                if count > self.max_observed_storage:
+                if count > self.max_prestate_storage_entries:
                     raise TraceNotAvailableError(
                         "Trace exceeds the configured observation limit"
                     )
@@ -1204,33 +574,3 @@ class TraceRPCClient:
     @staticmethod
     def _word_address(word: str) -> str:
         return "0x" + word[-40:]
-
-    def _validate_prestate_size(self, trace: dict) -> None:
-        if not isinstance(trace, dict):
-            raise TraceNotAvailableError("Prestate trace is malformed")
-
-        sides = (
-            (trace.get("pre", {}), trace.get("post", {}))
-            if "pre" in trace or "post" in trace
-            else (trace,)
-        )
-        account_count = 0
-        storage_count = 0
-        for accounts in sides:
-            if not isinstance(accounts, dict):
-                raise TraceNotAvailableError("Prestate trace is malformed")
-            account_count += len(accounts)
-            if account_count > self.max_prestate_accounts:
-                raise TraceNotAvailableError(
-                    "Prestate trace exceeds the configured account limit"
-                )
-            for state in accounts.values():
-                if not isinstance(state, dict):
-                    continue
-                storage = state.get("storage", {})
-                if isinstance(storage, dict):
-                    storage_count += len(storage)
-                if storage_count > self.max_prestate_storage_entries:
-                    raise TraceNotAvailableError(
-                        "Prestate trace exceeds the configured storage limit"
-                    )

@@ -13,6 +13,7 @@ from scripts.benchmark_native_trace import (
     run_native,
     summarize_mode,
 )
+from tests.reth_js_oracle import COMPACT_TRACER
 
 
 class BenchmarkHelpersTests(unittest.TestCase):
@@ -118,6 +119,7 @@ class FakeRpc:
         elif method == "debug_traceTransaction":
             if not self.prestate_finished:
                 raise AssertionError("compact tracer started before prestate completed")
+            self.tracer_config = params[1]["tracerConfig"]
             result = {"fatal": None}
         else:
             result = {"transactionHash": params[0]}
@@ -128,8 +130,10 @@ class BenchmarkSequenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_reproduces_parallel_receipt_then_sequential_compact(self):
         rpc = FakeRpc()
 
-        extraction = await run_legacy(rpc, "0x" + "22" * 32, "{}")
+        limits = {"maxSteps": 1}
+        extraction = await run_legacy(rpc, "0x" + "22" * 32, limits)
 
+        self.assertEqual(rpc.tracer_config, limits)
         self.assertEqual(extraction.measurement.response_bytes, 30)
         self.assertEqual(len(rpc.calls), 3)
         self.assertCountEqual(
@@ -141,7 +145,7 @@ class BenchmarkSequenceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             rpc.calls[2],
-            ("debug_traceTransaction", "{}"),
+            ("debug_traceTransaction", COMPACT_TRACER),
         )
 
     async def test_native_uses_one_trace_and_one_receipt(self):

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       reth_version:
-        description: Stable upstream Reth tag, for example v2.4.0
+        description: Stable upstream Reth tag, for example v2.12.1
         required: true
         type: string
 
@@ -22,7 +22,7 @@ jobs:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: master
@@ -34,7 +34,7 @@ jobs:
           INPUT_RETH_VERSION: ${{ inputs.reth_version }}
         run: |
           [[ "$INPUT_RETH_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo "reth_version must be a stable tag such as v2.4.0" >&2
+            echo "reth_version must be a stable tag such as v2.12.1" >&2
             exit 2
           }
           downstream="${INPUT_RETH_VERSION#v}-slotscan.1"

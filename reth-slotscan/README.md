@@ -93,21 +93,30 @@ cargo clippy --locked --all-targets --features production -- -D warnings
 The Rust suite executes synthetic bytecode through evm2 for ordered old values,
 delegate/callcode ownership, nested and root rollback, create/create2,
 transient storage, EIP-7702 attribution, SHA3 capture, and collection limits.
-The gated backend conformance suite keeps the old JS tracer and prestate tracer
-under `backend/tests/` only as a differential oracle:
+The release smoke test starts a disposable dev chain with one known contract.
+It simulates and mines a write that changes slot zero from 5 to 9, then checks
+the original value, write and code address in the JavaScript and native traces.
+Run it against a local production-feature build with
+`../scripts/smoke-reth-slotscan.sh target/debug/reth-slotscan`.
+
+The smoke test, benchmark and gated conformance tests share
+`backend/tests/reth_js_oracle.js`. The script takes its limits through
+`tracerConfig` and passes address and slot buffers to the tracer database.
+It serves only as a reference for tests. The backend uses the native RPC.
+Run the provider checks against the candidate node with `RPC_URL_1` set.
 
 ```sh
 cd ../backend
-RUN_RETH_TRACER_CONFORMANCE=1 venv/bin/python \
-  -m unittest tests.test_reth_tracer_conformance -v
+RUN_RETH_TRACER_CONFORMANCE=1 RUN_RETH_STORAGE_CONFORMANCE=1 venv/bin/python \
+  -m unittest tests.test_reth_tracer_conformance tests.test_reth_storage_conformance -v
 ```
 
-For the manual release gate, run the pinned transaction corpus against the
-custom node. The benchmark alternates the legacy and native paths by round,
-checks exact semantic parity, and keeps the RPC URL out of output:
+For the manual release gate, stay in `backend/` and run the pinned transaction
+corpus against the custom node. The benchmark alternates the reference and
+native paths by round, checks exact semantic parity, and omits the RPC URL
+from its output.
 
 ```sh
-cd ../backend
 SLOTSCAN_BENCH_RPC_URL=http://127.0.0.1:8545 \
   venv/bin/python -m scripts.benchmark_native_trace \
   --rounds 10
