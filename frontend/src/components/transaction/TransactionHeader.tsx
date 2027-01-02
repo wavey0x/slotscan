@@ -1,7 +1,7 @@
 import { RefreshCw } from 'lucide-react';
 import {
   EntityHeader,
-  ExplorerButton,
+  ExplorerLink,
   MetadataItem,
   StatusPill,
 } from '@/components/layout/EntityHeader';
@@ -60,6 +60,7 @@ export function TransactionHeader({
             <span className="sm:hidden">{truncateHash(data.tx_hash, 6)}</span>
           </h1>
           <CopyButton value={data.tx_hash} label="Copy transaction hash" size="md" />
+          <ExplorerLink href={getTxExplorerUrl(chain, data.tx_hash)} />
           {resolutionRetry && (
             <button
               type="button"
@@ -84,7 +85,6 @@ export function TransactionHeader({
       status={data.status === 'reverted'
         ? <StatusPill tone="warning">Reverted</StatusPill>
         : <StatusPill tone="ok">Success</StatusPill>}
-      actions={<ExplorerButton href={getTxExplorerUrl(chain, data.tx_hash)} />}
       meta={(
         <>
           <MetadataItem label="Block">

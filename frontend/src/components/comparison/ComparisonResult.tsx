@@ -144,16 +144,15 @@ export function ComparisonResult({
 }) {
   return (
     <div className="mt-6 border-t border-gray-300 pt-4">
-      <div className="flex flex-wrap items-start gap-5">
-        <div className="grid min-w-0 flex-1 basis-[40rem] gap-5 sm:grid-cols-2">
-          <Subject side="From" chain={chain} subject={report.from_subject} />
-          <Subject side="To" chain={chain} subject={report.to_subject} />
-        </div>
+      <div className="relative grid gap-5 sm:grid-cols-2">
+        <Subject side="From" chain={chain} subject={report.from_subject} />
+        <Subject side="To" chain={chain} subject={report.to_subject} />
         {(refreshing || refreshFailed) && (
-          <div className="flex items-center gap-3 text-xs">
-            {refreshing && <span className="text-gray-500">Refreshing…</span>}
-            {refreshFailed && (
-              <button type="button" onClick={onRetry} className="inline-flex items-center text-red">
+          <div className="absolute right-0 top-0 text-xs">
+            {refreshing ? (
+              <span role="status" className="text-gray-500">Refreshing…</span>
+            ) : (
+              <button type="button" onClick={onRetry} className="touch-hitbox inline-flex items-center text-red">
                 <RefreshCw aria-hidden="true" size={12} className="mr-1" />
                 Retry
               </button>

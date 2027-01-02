@@ -633,7 +633,7 @@ function nestedPackedNoopSlot() {
 
 test('home search accepts a transaction hash and opens its writes in order', async ({ page }) => {
   await page.goto('/');
-  await page.getByPlaceholder('0x address or transaction hash').fill(SIMPLE_TX);
+  await page.getByRole('textbox', { name: 'Contract address or transaction hash' }).fill(SIMPLE_TX);
   await page.getByRole('button', { name: 'Inspect' }).click();
 
   await expect(page).toHaveURL(`/1/tx/${SIMPLE_TX}`);
@@ -674,7 +674,10 @@ test('home reveals transaction and contract examples on demand', async ({ page }
   await expect(examples.getByRole('link')).toHaveCount(4);
   await expect(examples.getByRole('link', { name: /^Transaction/ })).toHaveCount(2);
   await expect(examples.getByRole('link', { name: /^Contract USDT/ })).toHaveAttribute('href', `/1/${TETHER_ADDRESS}`);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  expect(await page.evaluate(() => {
+    const root = document.documentElement;
+    return root.scrollWidth <= root.clientWidth;
+  })).toBe(true);
 
   await toggle.press('Space');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');

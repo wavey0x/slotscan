@@ -8,7 +8,7 @@ import { ThemeToggle } from '@/components/layout/ThemeToggle';
 export function Header() {
   return (
     <header className="relative border-b border-gray-200">
-      <div className="mx-auto flex h-14 w-full max-w-[84rem] items-center gap-4 px-4 sm:gap-8 sm:px-6">
+      <div className="mx-auto flex h-14 w-full max-w-[84rem] items-center gap-3 px-4 sm:gap-8 sm:px-6">
         <Link href="/" className="flex shrink-0 items-center gap-2 text-base font-semibold tracking-tight text-gray-900 no-underline hover:no-underline">
           <Image
             src={icon}
@@ -18,10 +18,10 @@ export function Header() {
             priority
             className="theme-logo shrink-0"
           />
-          <span>SlotScan</span>
+          <span className="sr-only min-[360px]:not-sr-only">SlotScan</span>
         </Link>
         <MainNav />
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-4">
           <GlobalLookup />
           <ThemeToggle />
         </div>

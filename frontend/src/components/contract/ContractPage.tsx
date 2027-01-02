@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import {
   EntityHeader,
-  ExplorerButton,
+  ExplorerLink,
   MetadataItem,
   StatusPill,
 } from '@/components/layout/EntityHeader';
@@ -132,16 +133,13 @@ export function ContractPage({ chain, address }: ContractPageProps) {
           </>
         )}
         actions={(
-          <>
-            <Link
-              href={`/${chain}/compare?from=${encodeURIComponent(address)}`}
-              aria-label="Compare storage layout"
-              className={buttonClass({ size: 'sm' })}
-            >
-              Compare with…
-            </Link>
-            <ExplorerButton href={getAddressExplorerUrl(chain, address)} />
-          </>
+          <Link
+            href={`/${chain}/compare?from=${encodeURIComponent(address)}`}
+            aria-label="Compare storage layout"
+            className={buttonClass({ size: 'sm' })}
+          >
+            Compare with…
+          </Link>
         )}
         meta={(
           <>
@@ -149,6 +147,7 @@ export function ContractPage({ chain, address }: ContractPageProps) {
               <span className="hidden sm:inline">{address}</span>
               <span className="sm:hidden">{truncateHash(address, 8)}</span>
               <CopyButton value={address} label="Copy contract address" />
+              <ExplorerLink href={getAddressExplorerUrl(chain, address)} />
             </span>
             {isDelegated && (
               <>
@@ -178,8 +177,8 @@ export function ContractPage({ chain, address }: ContractPageProps) {
         <Toolbar testId="layout-controls">
           <div className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-0.5 text-gray-400 sm:mr-auto sm:w-auto">
             <h2 className="text-sm font-semibold">Storage layout</h2>
-            <span>
-              {variableCount} {variableCount === 1 ? 'variable' : 'variables'} at block{' '}
+            <span className="relative whitespace-nowrap pr-4 tabular-nums">
+              at block{' '}
               <a
                 href={getBlockExplorerUrl(chain, blockNumber)}
                 target="_blank"
@@ -188,8 +187,13 @@ export function ContractPage({ chain, address }: ContractPageProps) {
               >
                 {BigInt(blockNumber).toLocaleString('en-US')}
               </a>
+              {isFetching && (
+                <span role="status" className="absolute inset-y-0 right-0 flex items-center">
+                  <RefreshCw aria-hidden="true" size={12} className="motion-safe:animate-spin" />
+                  <span className="sr-only">Refreshing…</span>
+                </span>
+              )}
             </span>
-            {isFetching && <span>Refreshing…</span>}
             {error && <span className="text-red">Refresh failed · showing last exact block</span>}
           </div>
           {hasLayout && variableCount > FILTER_MIN_VARIABLES && (

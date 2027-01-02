@@ -352,6 +352,29 @@ test('resolved subjects, filter counts, and browser history remain reproducible'
   await expect(page.getByLabel('To', { exact: true })).toHaveValue(TO);
 });
 
+test('refreshing a comparison keeps the previous table in place', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockComparison(page);
+  await page.goto(`/1/compare?from=${FROM}&to=${TO}`);
+  const table = page.getByRole('table');
+  await expect(table).toBeVisible();
+  const before = await table.boundingBox();
+
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  await page.route('**/api/slotscan/layout-comparisons/1?*', async (route) => {
+    await pending;
+    await route.fallback();
+  });
+  await page.getByLabel('To', { exact: true }).fill(THIRD);
+  await page.getByRole('button', { name: 'Compare' }).click();
+  const status = page.getByText('Refreshing…');
+  await expect(status).toBeVisible();
+  expect(await table.boundingBox()).toEqual(before);
+  finish();
+  await expect(status).toBeHidden();
+});
+
 test('neutral counts replace verdict prose and identical layouts show their rows', async ({ page }) => {
   const unchangedEntries = [
     comparisonEntry(
@@ -573,6 +596,13 @@ test('narrow and dark layouts remain contained and keyboard accessible', async (
   await page.goto(`/1/compare?from=${FROM}&to=${TO}`);
 
   await expect(page.locator('html')).toHaveClass(/dark/);
+  const compact = page.getByText('0x11111111…11111111', { exact: true });
+  await expect(compact).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy from address', exact: true })).toBeVisible();
+  const from = page.getByLabel('From', { exact: true });
+  await from.focus();
+  await expect(compact).toBeHidden();
+  await expect(from).toHaveValue(FROM);
   await page.getByRole('button', { name: 'Changes' }).focus();
   await page.keyboard.press('ArrowRight');
   await page.getByRole('button', { name: 'All' }).focus();

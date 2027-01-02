@@ -1,7 +1,7 @@
 import { ReactNode } from 'react';
-import { Check, ExternalLink, X } from 'lucide-react';
-import { buttonClass } from '@/components/ui/Button';
+import { Check, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import etherscan from './etherscan.svg';
 
 type StatusTone = 'ok' | 'neutral' | 'warning';
 
@@ -15,18 +15,28 @@ export function StatusPill({ tone = 'neutral', children }: { tone?: StatusTone; 
           : 'border-gray-200 bg-gray-50 text-gray-500',
       )}
     >
-      {tone === 'ok' && <Check aria-hidden="true" size={13} strokeWidth={2.25} />}
+      {tone === 'ok' && <Check aria-hidden="true" size={13} strokeWidth={2.25} className="text-green" />}
       {tone === 'warning' && <X aria-hidden="true" size={13} strokeWidth={2.25} />}
       {children}
     </span>
   );
 }
 
-export function ExplorerButton({ href }: { href: string }) {
+export function ExplorerLink({ href }: { href: string }) {
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className={buttonClass({ size: 'sm' })}>
-      Etherscan
-      <ExternalLink aria-hidden="true" size={13} strokeWidth={1.75} />
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="View on Etherscan"
+      title="View on Etherscan"
+      className="touch-hitbox inline-flex h-5 w-5 shrink-0 items-center justify-center text-gray-400 transition-colors hover:text-gray-900 focus-visible:text-gray-900 [@media(pointer:coarse)]:mx-3"
+    >
+      <span
+        aria-hidden="true"
+        className="h-3.5 w-3.5 bg-current"
+        style={{ mask: `url(${etherscan.src}) center / contain no-repeat` }}
+      />
     </a>
   );
 }

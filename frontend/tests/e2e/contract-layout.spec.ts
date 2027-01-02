@@ -128,7 +128,12 @@ test('direct contracts render one coherent exact-block response', async ({ page 
   const header = page.locator('main header');
   await expect(header.getByRole('heading', { name: 'MockVault' })).toBeVisible();
   await expect(header.getByText(/Verified/)).toBeVisible();
+  const explorer = header.getByRole('link', { name: 'View on Etherscan' });
+  await expect(explorer).toHaveAttribute('href', `https://etherscan.io/address/${ADDRESS}`);
+  await header.getByRole('button', { name: 'Copy contract address' }).press('Tab');
+  await expect(explorer).toBeFocused();
   await expect(page.getByRole('link', { name: '123', exact: true })).toBeVisible();
+  await expect(page.getByTestId('layout-controls')).not.toContainText('1 variable');
   await expect(page.getByText('42', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Copy owner value' })).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Values' })).toBeVisible();
@@ -518,9 +523,13 @@ test('a value-read failure keeps the valid layout visible', async ({ page }) => 
 });
 
 test('a failed refresh keeps and labels the last exact response', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
   let failRefresh = false;
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
   await page.route(`**/api/slotscan/contracts/1/${ADDRESS}/storage-view?*`, async (route) => {
     if (failRefresh) {
+      await pending;
       await route.fulfill({
         status: 502,
         json: { detail: { error: 'RPC unavailable', code: 'RPC_ERROR' } },
@@ -532,9 +541,14 @@ test('a failed refresh keeps and labels the last exact response', async ({ page 
   await page.goto(`/1/${ADDRESS}`);
   await expect(page.getByRole('link', { name: '123', exact: true })).toBeVisible();
 
+  const controls = page.getByTestId('layout-controls');
+  const before = await controls.boundingBox();
   failRefresh = true;
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
 
+  await expect(controls.getByRole('status')).toHaveText('Refreshing…');
+  expect(await controls.boundingBox()).toEqual(before);
+  finish();
   await expect(page.getByText('Refresh failed · showing last exact block')).toBeVisible();
   await expect(page.getByRole('link', { name: '123', exact: true })).toBeVisible();
 });

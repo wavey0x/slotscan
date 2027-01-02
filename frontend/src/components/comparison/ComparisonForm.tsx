@@ -2,10 +2,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowLeftRight } from 'lucide-react';
+import { ArrowUpDown } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { CopyButton } from '@/components/ui/CopyButton';
 import { Input } from '@/components/ui/Input';
 import type { LayoutComparisonRequest } from '@/lib/types';
+import { truncateHash } from '@/lib/utils';
 
 export interface ComparisonUrlState {
   from: string;
@@ -90,7 +92,6 @@ export function ComparisonForm({
       || submitted.toBlockHash
     ),
   );
-  const fromRef = useRef<HTMLInputElement>(null);
   const toRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -104,10 +105,11 @@ export function ComparisonForm({
     ) {
       setBlocksOpen(true);
     }
-    requestAnimationFrame(() => {
-      if (submitted.from && !submitted.to) toRef.current?.focus();
-      else if (!submitted.from) fromRef.current?.focus();
-    });
+    // Only continue a prefilled inspection. Plain navigation should keep focus
+    // on the page without scrolling to a field or summoning a mobile keyboard.
+    if (submitted.from && !submitted.to && window.matchMedia('(pointer: fine)').matches) {
+      toRef.current?.focus({ preventScroll: true });
+    }
   }, [submitted]);
 
   const submit = (event: FormEvent) => {
@@ -160,69 +162,62 @@ export function ComparisonForm({
 
   return (
     <form onSubmit={submit} noValidate>
-      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-end">
-        <div className="block min-w-0">
-          <label
-            htmlFor="comparison-from-address"
-            className="mb-1 block text-2xs text-gray-500"
-          >
-            From
-          </label>
-          <Input
-            id="comparison-from-address"
-            ref={fromRef}
-            value={draft.from}
-            onChange={(event) => setAddress('from', event.target.value)}
-            placeholder="Address"
-            aria-invalid={Boolean(errors.from)}
-            aria-describedby={errors.from ? 'from-address-error' : undefined}
-            className="font-mono text-xs"
-          />
-          {errors.from && (
-            <span id="from-address-error" className="mt-1 block text-xs text-red">
-              {errors.from}
-            </span>
-          )}
-        </div>
-        <span aria-hidden="true" className="hidden pb-2 text-gray-400 md:block">
-          →
-        </span>
-        <div className="block min-w-0">
-          <label
-            htmlFor="comparison-to-address"
-            className="mb-1 block text-2xs text-gray-500"
-          >
-            To
-          </label>
-          <Input
-            id="comparison-to-address"
-            ref={toRef}
-            value={draft.to}
-            onChange={(event) => setAddress('to', event.target.value)}
-            placeholder="Address"
-            aria-invalid={Boolean(errors.to)}
-            aria-describedby={errors.to ? 'to-address-error' : undefined}
-            className="font-mono text-xs"
-          />
-          {errors.to && (
-            <span id="to-address-error" className="mt-1 block text-xs text-red">
-              {errors.to}
-            </span>
-          )}
-        </div>
+      <div className="grid gap-3">
+        {(['from', 'to'] as const).map((side) => (
+          <div key={side} className="min-w-0">
+            <div className="relative">
+              <label
+                htmlFor={`comparison-${side}-address`}
+                className="absolute inset-y-0 left-4 flex items-center text-gray-500"
+              >
+                {side === 'from' ? 'From' : 'To'}
+              </label>
+              <Input
+                id={`comparison-${side}-address`}
+                ref={side === 'to' ? toRef : undefined}
+                value={draft[side]}
+                onChange={(event) => setAddress(side, event.target.value)}
+                placeholder="0x address"
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={Boolean(errors[side])}
+                aria-describedby={errors[side] ? `${side}-address-error` : undefined}
+                className="peer h-[52px] rounded-lg pl-16 pr-12 font-mono placeholder:text-sm aria-[invalid=true]:border-red sm:pr-4 [@media(pointer:coarse)]:text-[16px]"
+              />
+              {validAddress(draft[side]) && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-px left-16 right-12 flex items-center bg-white font-mono text-gray-900 peer-focus:hidden sm:hidden"
+                  >
+                    {truncateHash(draft[side].trim())}
+                  </span>
+                  <div className="absolute inset-y-0 right-4 flex items-center sm:hidden">
+                    <CopyButton value={draft[side].trim()} label={`Copy ${side} address`} />
+                  </div>
+                </>
+              )}
+            </div>
+            {errors[side] && (
+              <span id={`${side}-address-error`} role="alert" className="mt-1 block text-xs text-red">
+                {errors[side]}
+              </span>
+            )}
+          </div>
+        ))}
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={swap}>
-            <ArrowLeftRight aria-hidden="true" size={14} className="mr-1.5" />
+            <ArrowUpDown aria-hidden="true" size={14} />
             Swap
           </Button>
           <button
             type="button"
             aria-expanded={blocksOpen}
             onClick={() => setBlocksOpen((open) => !open)}
-            className="inline-flex h-8 items-center text-xs text-gray-500 hover:text-gray-900"
+            className="touch-hitbox inline-flex h-8 items-center text-xs text-gray-500 hover:text-gray-900"
           >
             {blocksOpen ? 'Hide blocks' : 'Specific blocks'}
             <span className="ml-1 text-2xs" aria-hidden="true">
@@ -252,7 +247,7 @@ export function ComparisonForm({
               aria-describedby={
                 errors.fromBlock ? 'from-block-error' : undefined
               }
-              className="font-mono text-xs"
+              className="font-mono text-xs [@media(pointer:coarse)]:text-[16px]"
             />
             {errors.fromBlock && (
               <span
@@ -280,7 +275,7 @@ export function ComparisonForm({
               aria-describedby={
                 errors.toBlock ? 'to-block-error' : undefined
               }
-              className="font-mono text-xs"
+              className="font-mono text-xs [@media(pointer:coarse)]:text-[16px]"
             />
             {errors.toBlock && (
               <span

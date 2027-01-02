@@ -8,6 +8,7 @@ import {
   requestFromUrlState,
 } from '@/components/comparison/ComparisonForm';
 import { ComparisonResult } from '@/components/comparison/ComparisonResult';
+import { FormSection } from '@/components/layout/PageFrame';
 import { Notice } from '@/components/ui/Notice';
 import { useLayoutComparison } from '@/lib/hooks/useLayoutComparison';
 
@@ -45,12 +46,13 @@ export function LayoutComparisonPage({ chain }: { chain: string }) {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl">
-      <header className="mb-4">
-        <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Compare layouts</h1>
-      </header>
-
-      <ComparisonForm submitted={submitted} onSubmit={submit} />
+    <>
+      <FormSection
+        title="Compare layouts"
+        description="Compare two contracts or the same contract at different blocks."
+      >
+        <ComparisonForm submitted={submitted} onSubmit={submit} />
+      </FormSection>
 
       {query.isLoading && request && !query.data && (
         <Notice className="mt-8">Resolving exact layouts…</Notice>
@@ -76,6 +78,6 @@ export function LayoutComparisonPage({ chain }: { chain: string }) {
           onRetry={() => { void query.refetch(); }}
         />
       )}
-    </div>
+    </>
   );
 }

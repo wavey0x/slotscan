@@ -44,6 +44,8 @@
   html {
     max-width: 100%;
     overflow-x: hidden;
+    /* A long report or a newly loaded history must not recenter the page. */
+    scrollbar-gutter: stable;
   }
 
   /* Horizontal overflow is clipped at the root only; overflow on body would

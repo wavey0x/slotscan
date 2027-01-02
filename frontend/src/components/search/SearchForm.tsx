@@ -26,12 +26,13 @@ export function SearchForm() {
     <form onSubmit={handleSubmit}>
       <div
         className={cn(
-          'flex h-[52px] items-center gap-3 rounded-lg border bg-white pl-4 pr-2 focus-within:border-gray-900',
-          invalid ? 'border-red' : 'border-gray-300',
+          'flex h-[52px] items-center gap-2 rounded-lg border bg-white pl-4 pr-2 sm:gap-3',
+          invalid ? 'border-red' : 'border-gray-300 focus-within:border-gray-900',
         )}
       >
         <Search aria-hidden="true" size={18} strokeWidth={1.75} className="hidden shrink-0 text-gray-400 sm:block" />
         <input
+          id="inspection-query"
           value={value}
           onChange={(event) => {
             setValue(event.target.value);
@@ -40,15 +41,15 @@ export function SearchForm() {
           aria-label="Contract address or transaction hash"
           aria-invalid={invalid}
           aria-describedby={invalid ? 'search-error' : undefined}
-          placeholder="0x address or transaction hash"
+          placeholder="0x address or tx hash"
           autoComplete="off"
           spellCheck={false}
-          className="h-full min-w-0 flex-1 bg-transparent font-mono text-sm text-gray-900 placeholder:text-gray-400 focus-visible:outline-none focus-visible:ring-0"
+          className="h-full min-w-0 flex-1 bg-transparent font-mono text-sm text-gray-900 placeholder:text-sm placeholder:text-gray-400 focus-visible:outline-none focus-visible:ring-0 [@media(pointer:coarse)]:text-[16px]"
         />
         <Button type="submit">Inspect</Button>
       </div>
       {invalid && (
-        <p id="search-error" className="mt-2 text-red">Enter a contract address or transaction hash</p>
+        <p id="search-error" role="alert" className="mt-2 text-red">Enter a contract address or transaction hash</p>
       )}
     </form>
   );
