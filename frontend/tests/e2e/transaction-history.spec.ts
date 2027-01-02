@@ -659,15 +659,27 @@ test('home search accepts a transaction hash and opens its writes in order', asy
   );
 });
 
-test('home offers examples that open in one click', async ({ page }) => {
+test('home reveals transaction and contract examples on demand', async ({ page }) => {
   await page.route('**/api/slotscan/**', (route) => route.abort());
+  await page.setViewportSize({ width: 320, height: 640 });
   await page.goto('/');
 
   const examples = page.getByTestId('examples');
+  const toggle = examples.getByRole('button', { name: 'New here? Explore real transactions and contracts' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(examples.getByRole('link')).toHaveCount(0);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(examples.getByRole('link')).toHaveCount(4);
   await expect(examples.getByRole('link', { name: /^Transaction/ })).toHaveCount(2);
   await expect(examples.getByRole('link', { name: /^Contract USDT/ })).toHaveAttribute('href', `/1/${TETHER_ADDRESS}`);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
+  await toggle.press('Space');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(examples.getByRole('link')).toHaveCount(0);
+  await toggle.press('Enter');
   await examples.getByRole('link', { name: /vesting escrows/ }).click();
   await expect(page).toHaveURL(`/1/tx/${NESTED_STRUCT_MAPPING_TX}`);
 });

@@ -101,9 +101,11 @@ test('contracts that loaded appear in recently viewed, and failed ones do not', 
   await expect(links).toHaveAttribute('href', `/1/${ADDRESS}`);
   await expect(links).toHaveAccessibleName(/^Contract Vault/);
 
-  // Your own history comes before the examples, and clearing it leaves them.
+  // Clearing history leaves the examples open.
   const headings = page.getByRole('heading', { level: 2 });
-  await expect(headings).toHaveText(['Recent', 'Try an example']);
+  await expect(headings).toHaveText(['Recent', /^New here\?/]);
+  await page.getByRole('button', { name: /^New here\?/ }).click();
   await page.getByRole('button', { name: 'Clear' }).click();
-  await expect(headings).toHaveText(['Try an example']);
+  await expect(headings).toHaveText([/^New here\?/]);
+  await expect(page.getByTestId('examples').getByRole('link')).toHaveCount(4);
 });

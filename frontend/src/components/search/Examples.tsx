@@ -1,4 +1,7 @@
-import { Lightbulb } from 'lucide-react';
+'use client';
+
+import { useState } from 'react';
+import { ChevronDown, Hand } from 'lucide-react';
 import { InspectionRow } from '@/components/search/InspectionRow';
 
 interface Example {
@@ -37,13 +40,51 @@ const EXAMPLES: Example[] = [
 ];
 
 export function Examples() {
+  const [expanded, setExpanded] = useState(false);
+
   return (
     <section aria-labelledby="examples-heading" data-testid="examples">
-      <h2 id="examples-heading" className="mb-1.5 flex items-center gap-2.5 text-sm font-normal text-gray-500">
-        <Lightbulb aria-hidden="true" size={15} strokeWidth={1.75} className="text-gray-400" />
-        Try an example
+      <h2 id="examples-heading" className="text-sm font-normal">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls="example-links"
+          onClick={() => setExpanded((open) => !open)}
+          className="group flex min-h-11 w-full items-center gap-2 py-2 text-left text-gray-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white"
+        >
+          <Hand
+            aria-hidden="true"
+            size={17}
+            viewBox="-1 -1 27 27"
+            strokeWidth={1.75}
+            className="-rotate-[24deg] shrink-0 text-gray-400"
+          >
+            <path key="wave" d="M1 9a8 8 0 0 1 3-6M19 0a8 8 0 0 1 6 5" />
+          </Hand>
+          <span>
+            New here?{' '}
+            <span className="inline-block text-balance text-gray-700 underline-offset-2 group-hover:text-gray-900 [@media(hover:hover)]:group-hover:underline">
+              Explore real transactions and contracts
+            </span>
+          </span>
+          <ChevronDown
+            aria-hidden="true"
+            size={15}
+            strokeWidth={1.75}
+            className="shrink-0 group-hover:text-gray-900 group-aria-expanded:rotate-180 motion-safe:transition-transform"
+          />
+        </button>
       </h2>
-      {EXAMPLES.map((example) => <InspectionRow key={example.href} quiet {...example} />)}
+      <div id="example-links" hidden={!expanded}>
+        {EXAMPLES.map(({ detail, ...example }) => (
+          <InspectionRow
+            key={example.href}
+            quiet
+            {...example}
+            detail={<span className="hidden min-[360px]:inline">{detail}</span>}
+          />
+        ))}
+      </div>
     </section>
   );
 }
